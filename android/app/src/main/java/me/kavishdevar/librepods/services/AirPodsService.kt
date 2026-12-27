@@ -103,6 +103,7 @@ import me.kavishdevar.librepods.data.CustomEq
 import me.kavishdevar.librepods.data.StemAction
 import me.kavishdevar.librepods.data.XposedRemotePrefProvider
 import me.kavishdevar.librepods.data.isHeadTrackingData
+import me.kavishdevar.librepods.presentation.overlays.DynamicIsland
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.services.notifications.LiveUpdateNotification
 import me.kavishdevar.librepods.audio.MicrophoneRelay
@@ -436,7 +437,15 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         ServiceManager.setService(this)
         startForegroundNotification()
-        liveUpdate = LiveUpdateNotification(this)
+        val island = DynamicIsland(
+            this,
+            onStatusIconsHidden = { hidden ->
+                runCatching { shellClient.service?.setStatusIconsHidden(hidden) }
+                    .onFailure { Log.w(TAG, "could not change the status icons", it) }
+            },
+            onOpen = ::startMainActivity
+        )
+        liveUpdate = LiveUpdateNotification(this, island)
         aacpManager.onListeningModeSent = liveUpdate.policy::onModeSetFromPhone
         microphoneRelay = MicrophoneRelay(aacpManager)
         shellClient = ShellClient(this, ::onShellChanged)
@@ -2158,7 +2167,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 // The own name of the AirPods often needs two lines, so the model comes first.
                 liveUpdate.update(
                     model?.displayName ?: airpodsName ?: config.deviceName,
-                    model?.budsRes ?: R.drawable.airpods,
+                    model,
                     batteryNotification.getBattery(),
                     ancNotification.status
                 )

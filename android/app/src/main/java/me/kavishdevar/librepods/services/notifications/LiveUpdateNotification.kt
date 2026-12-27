@@ -8,6 +8,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,19 +19,22 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.applyCanvas
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.drawable.IconCompat
 import me.kavishdevar.librepods.MainActivity
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.data.AirPodsBase
 import me.kavishdevar.librepods.data.Battery
 import me.kavishdevar.librepods.data.BatteryComponent
 import me.kavishdevar.librepods.data.BatteryStatus
+import me.kavishdevar.librepods.presentation.overlays.DynamicIsland
 
 /** The ongoing AirPods notification (Live Update) with a heads-up for the events [LiveUpdatePolicy] lets through. */
-class LiveUpdateNotification(private val context: Context) {
+class LiveUpdateNotification(private val context: Context, private val island: DynamicIsland) {
     val policy = LiveUpdatePolicy(SystemClock::elapsedRealtime)
 
     /** [changedMode] is set while the heads-up for a mode change is on screen. */
     private data class Content(
-        val name: String, val image: Int, val text: String, val lowest: Int, val mode: Int, val changedMode: Boolean = false
+        val name: String, val model: AirPodsBase?, val battery: List<Battery>, val lowest: Int, val mode: Int, val changedMode: Boolean = false
     )
 
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -57,11 +63,11 @@ class LiveUpdateNotification(private val context: Context) {
 
     /** Called for every packet from the AirPods, so it only posts when something visible changed. */
     @Synchronized
-    fun update(name: String, image: Int, battery: List<Battery>, mode: Int) {
+    fun update(name: String, model: AirPodsBase?, battery: List<Battery>, mode: Int) {
         val buds = battery.filter { it.component != BatteryComponent.CASE && it.isKnown }
         if (buds.isEmpty()) return
         val lowest = buds.minOf { it.level }
-        latest = Content(name, image, batteryText(battery), lowest, mode)
+        latest = Content(name, model, battery.filter { it.isKnown }, lowest, mode)
         if (policy.onConnected()) {
             dismissed = false
             headsUp(latest!!)
@@ -110,10 +116,21 @@ class LiveUpdateNotification(private val context: Context) {
         dismissed = false
         headsUpUntil = 0L
         manager.cancel(ID)
+        island.close()
     }
 
     private fun headsUp(content: Content) {
         if (dismissed) return
+        if (island.canShow()) {
+            val icon = if (content.changedMode) modeIcon(content.mode) else content.model?.budsRes ?: R.drawable.airpods
+            showIsland(
+                icon, content.changedMode,
+                caption = if (content.changedMode) content.name else context.getString(R.string.island_connected_text),
+                title = if (content.changedMode) context.getString(modeLabel(content.mode)) else content.name,
+                level = content.lowest, content = content
+            )
+            return
+        }
         // A second event while one is still on screen only replaces its text.
         val visible = SystemClock.elapsedRealtime() < headsUpUntil
         headsUpUntil = SystemClock.elapsedRealtime() + HEADS_UP_MS
@@ -121,6 +138,21 @@ class LiveUpdateNotification(private val context: Context) {
         manager.notify(ID, build(content, alertOnce = visible, silent = false))
         handler.removeCallbacks(settle)
         handler.postDelayed(settle, HEADS_UP_MS)
+    }
+
+    /** The system's capsule sits at the same place, so it goes away until the island has shrunk back into it. */
+    private fun showIsland(image: Int, tinted: Boolean, caption: String, title: String, level: Int, content: Content?) {
+        handler.removeCallbacks(settle)
+        headsUpUntil = Long.MAX_VALUE
+        posted = null
+        manager.cancel(ID)
+        val levels = content?.let(::levels).orEmpty()
+        island.show(DynamicIsland.Content(image, tinted, caption, title, level, levels)) {
+            synchronized(this) {
+                headsUpUntil = 0L
+                post()
+            }
+        }
     }
 
     @Synchronized
@@ -135,10 +167,11 @@ class LiveUpdateNotification(private val context: Context) {
     private fun build(content: Content, alertOnce: Boolean, silent: Boolean): Notification {
         val mode = context.getString(modeLabel(content.mode))
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.airpods_live_update_icon)
-            .setLargeIcon(squareIcon(if (content.changedMode) modeIcon(content.mode) else content.image))
+            // In color this is also the picture in the capsule. Systems that tint it show the silhouette.
+            .setSmallIcon(IconCompat.createWithBitmap(squareIcon(content.model?.budsRes ?: R.drawable.airpods)))
+            .setLargeIcon(if (content.changedMode) squareIcon(modeIcon(content.mode)) else ring(content.lowest))
             .setContentTitle(if (content.changedMode) mode else content.name)
-            .setContentText(content.text)
+            .setContentText(batteryText(content))
             .setShortCriticalText("${content.lowest}%")
             .setOnlyAlertOnce(alertOnce)
             .setSilent(silent)
@@ -170,7 +203,33 @@ class LiveUpdateNotification(private val context: Context) {
         }
     }
 
+    private fun ring(percent: Int): Bitmap = createBitmap(ICON_PX, ICON_PX).applyCanvas {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = ICON_PX * 0.11f
+            strokeCap = Paint.Cap.ROUND
+            color = DynamicIsland.color(percent)
+            alpha = 70
+        }
+        val inset = ICON_PX * 0.1f
+        val oval = RectF(inset, inset, ICON_PX - inset, ICON_PX - inset)
+        drawOval(oval, paint)
+        paint.alpha = 255
+        drawArc(oval, -90f, percent * 3.6f, false, paint)
+        paint.style = Paint.Style.FILL
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = ICON_PX * 0.32f
+        paint.typeface = Typeface.DEFAULT_BOLD
+        drawText("$percent", ICON_PX / 2f, ICON_PX / 2f + paint.textSize * 0.36f, paint)
+    }
+
     private fun warn(id: Int, text: Int, level: Int) {
+        val known = latest
+        val onIsland = island.canShow() && known != null
+        if (onIsland) {
+            val image = if (id == ID_LOW_CASE) known!!.model?.caseRes else known!!.model?.budsRes
+            showIsland(image ?: R.drawable.airpods, false, known.name, context.getString(R.string.live_update_low_title), level, known)
+        }
         manager.notify(
             id, NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.airpods_live_update_icon)
@@ -179,19 +238,26 @@ class LiveUpdateNotification(private val context: Context) {
                 .setContentIntent(openApp())
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
+                .setSilent(onIsland)
                 .build()
         )
     }
 
+    private fun levels(content: Content) = listOf(
+        Triple(BatteryComponent.LEFT, R.string.left, content.model?.leftBudsRes),
+        Triple(BatteryComponent.RIGHT, R.string.right, content.model?.rightBudsRes),
+        Triple(BatteryComponent.CASE, R.string.live_update_case, content.model?.caseRes)
+    ).mapNotNull { (component, label, image) ->
+        val part = content.battery.firstOrNull { it.component == component } ?: return@mapNotNull null
+        val charging = part.status == BatteryStatus.CHARGING || part.status == BatteryStatus.OPTIMIZED_CHARGING
+        DynamicIsland.Level(context.getString(label), image ?: R.drawable.airpods, part.level, charging)
+    }
+
     /** The case gets its own line, all three do not fit on one. */
-    private fun batteryText(battery: List<Battery>): String {
-        fun level(component: Int, label: Int): String? {
-            val part = battery.firstOrNull { it.component == component && it.isKnown } ?: return null
-            val charging = part.status == BatteryStatus.CHARGING || part.status == BatteryStatus.OPTIMIZED_CHARGING
-            return "${context.getString(label)} ${part.level}%" + if (charging) CHARGING else ""
-        }
-        val buds = listOfNotNull(level(BatteryComponent.LEFT, R.string.left), level(BatteryComponent.RIGHT, R.string.right))
-        return listOfNotNull(buds.joinToString("   "), level(BatteryComponent.CASE, R.string.live_update_case)).joinToString("\n")
+    private fun batteryText(content: Content): String {
+        val texts = levels(content).map { "${it.label} ${it.percent}%" + if (it.charging) DynamicIsland.CHARGING else "" }
+        val hasCase = content.battery.any { it.component == BatteryComponent.CASE }
+        return if (hasCase) texts.dropLast(1).joinToString("   ") + "\n" + texts.last() else texts.joinToString("   ")
     }
 
     private val Battery.isKnown get() = status != BatteryStatus.DISCONNECTED && status != BatteryStatus.UNKNOWN
@@ -231,6 +297,5 @@ class LiveUpdateNotification(private val context: Context) {
         private const val ID_LOW_CASE = 7
         private const val HEADS_UP_MS = 5_000L
         private const val ICON_PX = 256
-        private const val CHARGING = " \u26A1\uFE0E" // plain glyph instead of the yellow emoji
     }
 }

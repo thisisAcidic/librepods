@@ -50,6 +50,14 @@ class ShellService @Keep constructor(context: Context) : IShellService.Stub() {
         Runtime.getRuntime().exec(arrayOf("settings", "get", "secure", "bluetooth_address"))
             .inputStream.bufferedReader().use { it.readLine().orEmpty().trim() }
 
+    /** The system undoes this by itself when this process dies. */
+    @SuppressLint("WrongConstant")
+    override fun setStatusIconsHidden(hidden: Boolean) {
+        val statusBar = shell.getSystemService("statusbar")
+        statusBar.javaClass.getMethod("disable", Int::class.javaPrimitiveType)
+            .invoke(statusBar, if (hidden) DISABLE_CLOCK or DISABLE_SYSTEM_INFO or DISABLE_NOTIFICATION_ICONS else 0)
+    }
+
     /** The audio server only accepts callers whose package belongs to their uid, so everything has to come from com.android.shell. */
     private fun shellContext(context: Context): Context {
         val shell = object : ContextWrapper(context.createPackageContext(SHELL_PACKAGE, 0)) {
@@ -69,5 +77,10 @@ class ShellService @Keep constructor(context: Context) : IShellService.Stub() {
 
     private companion object {
         const val SHELL_PACKAGE = "com.android.shell"
+
+        // Hidden constants of StatusBarManager.
+        const val DISABLE_NOTIFICATION_ICONS = 0x00020000
+        const val DISABLE_SYSTEM_INFO = 0x00100000
+        const val DISABLE_CLOCK = 0x00800000
     }
 }

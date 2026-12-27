@@ -8,4 +8,5 @@ interface IShellService {
     void stopMicrophone() = 2;
     boolean setAudioConnected(String address, boolean connected, boolean muteMusic) = 3;
     String getBluetoothAddress() = 4;
+    void setStatusIconsHidden(boolean hidden) = 5;
 }
