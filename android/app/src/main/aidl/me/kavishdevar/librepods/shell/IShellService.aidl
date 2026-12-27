@@ -7,4 +7,5 @@ interface IShellService {
     void startMicrophone(in ParcelFileDescriptor pcm, IRecordingListener listener) = 1;
     void stopMicrophone() = 2;
     boolean setAudioConnected(String address, boolean connected) = 3;
+    String getBluetoothAddress() = 4;
 }

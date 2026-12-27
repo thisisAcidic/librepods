@@ -38,6 +38,10 @@ class ShellService @Keep constructor(context: Context) : IShellService.Stub() {
     override fun setAudioConnected(address: String, connected: Boolean) =
         audioSwitch.setConnected(address, connected)
 
+    override fun getBluetoothAddress(): String =
+        Runtime.getRuntime().exec(arrayOf("settings", "get", "secure", "bluetooth_address"))
+            .inputStream.bufferedReader().use { it.readLine().orEmpty().trim() }
+
     /** The audio server only accepts callers whose package belongs to their uid, so everything has to come from com.android.shell. */
     private fun shellContext(context: Context): Context {
         val shell = object : ContextWrapper(context.createPackageContext(SHELL_PACKAGE, 0)) {

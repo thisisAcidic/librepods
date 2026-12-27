@@ -12,6 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
 /** Connects and disconnects media and call audio, which normal apps may not do. */
 @SuppressLint("MissingPermission", "PrivateApi", "BlockedPrivateApi")
 class AudioSwitch(context: Context) {
+    @Volatile
+    private var latestRequest = 0
     private val proxies = ConcurrentHashMap<Int, BluetoothProfile>()
     private val adapter = run {
         // Registers the Bluetooth services in this process; throws when that has already happened.
@@ -40,13 +42,15 @@ class AudioSwitch(context: Context) {
         val device = adapter.getRemoteDevice(address)
         val deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS
         while (proxies.size < PROFILES.size && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(POLL_MS)
+        val request = ++latestRequest
         for (proxy in PROFILES.mapNotNull(proxies::get)) {
             proxy.javaClass.getMethod("setConnectionPolicy", BluetoothDevice::class.java, Int::class.java)
                 .invoke(proxy, device, if (connected) POLICY_ALLOWED else POLICY_FORBIDDEN)
             if (connected) proxy.javaClass.getMethod("connect", BluetoothDevice::class.java).invoke(proxy, device)
         }
         val wanted = if (connected) BluetoothProfile.STATE_CONNECTED else BluetoothProfile.STATE_DISCONNECTED
-        while (SystemClock.elapsedRealtime() < deadline) {
+        // A newer request makes waiting for this one pointless.
+        while (SystemClock.elapsedRealtime() < deadline && request == latestRequest) {
             if (proxies[BluetoothProfile.A2DP]?.getConnectionState(device) == wanted) return true
             SystemClock.sleep(POLL_MS)
         }
