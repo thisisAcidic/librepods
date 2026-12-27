@@ -104,6 +104,7 @@ import me.kavishdevar.librepods.data.isHeadTrackingData
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.services.notifications.LiveUpdateNotification
 import me.kavishdevar.librepods.audio.MicrophoneRelay
+import me.kavishdevar.librepods.health.HeartRateMonitor
 import me.kavishdevar.librepods.shell.ShellClient
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.presentation.overlays.PopupWindow
@@ -241,6 +242,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private lateinit var liveUpdate: LiveUpdateNotification
     private lateinit var microphoneRelay: MicrophoneRelay
     private lateinit var shellClient: ShellClient
+    private lateinit var heartRateMonitor: HeartRateMonitor
     private val liveUpdateEnabled get() = sharedPreferences.getBoolean("show_live_update_notification", true)
 
     companion object {
@@ -434,6 +436,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         aacpManager.onListeningModeSent = liveUpdate.policy::onModeSetFromPhone
         microphoneRelay = MicrophoneRelay(aacpManager)
         shellClient = ShellClient(this, ::updateMicrophone)
+        heartRateMonitor = HeartRateMonitor(this, sharedPreferences, aacpManager)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             initGestureDetector()
         } else {
@@ -918,6 +921,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 )
                 processEarDetectionChange(earDetection)
                 updateMicrophone()
+                updateHeartRate()
             }
 
             override fun onConversationAwarenessReceived(conversationAwareness: ByteArray) {
@@ -1486,6 +1490,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             "name" -> config.deviceName = preferences.getString(key, "AirPods") ?: "AirPods"
             "mac_address" -> macAddress = preferences.getString(key, "") ?: ""
             "airpods_microphone" -> updateMicrophone()
+            HeartRateMonitor.PREFERENCE -> updateHeartRate()
             "automatic_ear_detection" -> config.earDetectionEnabled =
                 preferences.getBoolean(key, true)
 
@@ -1665,6 +1670,15 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         val offer = worn && BluetoothConnectionManager.aacpSocket?.isConnected == true
                 && sharedPreferences.getBoolean("airpods_microphone", true)
         microphoneRelay.setTarget(if (offer) shellClient.service else null)
+    }
+
+    private fun updateHeartRate() {
+        heartRateMonitor.update(
+            firmware = airpodsInstance?.version3,
+            supported = airpodsInstance?.model?.capabilities?.contains(Capability.HRM) == true
+                    && BluetoothConnectionManager.aacpSocket?.isConnected == true,
+            worn = earDetectionNotification.status.contains(0x00.toByte())
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder {
@@ -2132,6 +2146,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             notificationManager.cancel(2)
             liveUpdate.onDisconnected()
             updateMicrophone()
+            heartRateMonitor.onDisconnected()
         } else if (!config.bleOnlyMode && BluetoothConnectionManager.aacpSocket?.isConnected != true) {
             showSocketConnectionFailureNotification("BluetoothConnectionManager.aacpSocket? created, but not connected. Check logs")
         }
@@ -2848,6 +2863,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                                     batteryNotification.getBattery()
                                 )
 
+                                heartRateMonitor.onPacket(data)
                                 aacpManager.receivePacket(data)
 
                                 if (!isHeadTrackingData(data)) {
