@@ -280,7 +280,6 @@
     <string name="heart_rate_health_connect_description">Andere Gesundheits-Apps können deinen Puls dann lesen.</string>
     <string name="live_update_channel_name">AirPods-Live-Benachrichtigung</string>
     <string name="live_update_channel_description">Akku und Hörmodus, solange die AirPods verbunden sind</string>
-    <string name="live_update_low_buds">AirPods-Akku bei %1$d %%</string>
     <string name="live_update_low_case">Case-Akku bei %1$d %%</string>
     <string name="live_update_low_title">Akku fast leer</string>
     <string name="live_update_low_body">Bald aufladen</string>

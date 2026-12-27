@@ -940,6 +940,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     "Ear Detection: ${earDetectionNotification.status[0]} ${earDetectionNotification.status[1]}"
                 )
                 processEarDetectionChange(earDetection)
+                if (liveUpdateEnabled) liveUpdate.onWorn(wornAirPods())
                 updateMicrophone()
                 updateHeartRate()
             }
@@ -1269,6 +1270,12 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 })
             }
         }
+    }
+
+    private fun wornAirPods(): Set<Int> {
+        val primary = batteryNotification.primary
+        val secondary = if (primary == BatteryComponent.LEFT) BatteryComponent.RIGHT else BatteryComponent.LEFT
+        return listOf(primary, secondary).filterIndexed { index, _ -> earDetectionNotification.status[index] == 0x00.toByte() }.toSet()
     }
 
     private fun processEarDetectionChange(earDetection: ByteArray) {

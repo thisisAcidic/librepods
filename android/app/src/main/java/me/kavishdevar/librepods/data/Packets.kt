@@ -225,6 +225,9 @@ class AirPodsNotifications {
             )
         }
 
+        /** The AirPods name the primary one first. The ear detection packets only tell primary and secondary apart. */
+        val primary: Int get() = first.component
+
         fun getBattery(): List<Battery> {
             val left = if (first.component == BatteryComponent.LEFT) first else second
             val right = if (first.component == BatteryComponent.LEFT) second else first
