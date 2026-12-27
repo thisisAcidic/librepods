@@ -10,26 +10,26 @@ import me.kavishdevar.librepods.data.BatteryStatus
 class LiveUpdatePolicy(private val now: () -> Long) {
     private var connected = false
     private var disconnectedAt: Long? = null
-    private var playbackAt: Long? = null
+    private var audioInUseAt: Long? = null
     private var listeningMode: Int? = null
     private var phoneChangedModeAt: Long? = null
     private var budsLow = false
     private var caseLow = false
 
-    /** Something plays here before the AirPods connect, so the connection that follows is no news. */
+    /** Playback, a call or a recording started here before the AirPods connect, so the connection that follows is no news. */
     @Synchronized
-    fun onPlayback() {
-        playbackAt = now()
+    fun onAudioInUse() {
+        audioInUseAt = now()
     }
 
-    /** True for every new connection, except after playback started here or when the connection only dropped briefly. */
+    /** True for every new connection, except for audio that had already started here or when the connection only dropped briefly. */
     @Synchronized
     fun onConnected(): Boolean {
         if (connected) return false
         connected = true
         val since = disconnectedAt?.let { now() - it }
-        val forPlayback = playbackAt?.let { now() - it < PLAYBACK_WINDOW_MS } == true
-        return !forPlayback && (since == null || since >= RECONNECT_GRACE_MS)
+        val forAudio = audioInUseAt?.let { now() - it < AUDIO_WINDOW_MS } == true
+        return !forAudio && (since == null || since >= RECONNECT_GRACE_MS)
     }
 
     @Synchronized
@@ -75,7 +75,7 @@ class LiveUpdatePolicy(private val now: () -> Long) {
 
     companion object {
         const val RECONNECT_GRACE_MS = 5_000L
-        const val PLAYBACK_WINDOW_MS = 15_000L
+        const val AUDIO_WINDOW_MS = 15_000L
         const val PHONE_CHANGE_WINDOW_MS = 3_000L
         const val LOW_LEVEL = 15
         const val RECOVERED_LEVEL = 30

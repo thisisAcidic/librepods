@@ -45,8 +45,8 @@ class LiveUpdatePolicyTest {
     }
 
     @Test
-    fun `connecting for playback stays silent but the next connection does not`() {
-        policy.onPlayback()
+    fun `connecting for audio stays silent but the next connection does not`() {
+        policy.onAudioInUse()
         time += 2_000
         assertFalse(policy.onConnected())
         policy.onDisconnected()
@@ -55,7 +55,7 @@ class LiveUpdatePolicyTest {
     }
 
     @Test
-    fun `connecting again soon without playback pops up`() {
+    fun `connecting again soon without audio pops up`() {
         policy.onConnected()
         policy.onDisconnected()
         time += 10_000
@@ -63,8 +63,8 @@ class LiveUpdatePolicyTest {
     }
 
     @Test
-    fun `playback long before connecting does not matter`() {
-        policy.onPlayback()
+    fun `audio long before connecting does not matter`() {
+        policy.onAudioInUse()
         time += 60_000
         assertTrue(policy.onConnected())
     }

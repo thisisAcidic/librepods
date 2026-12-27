@@ -220,14 +220,13 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         setTextViewText(R.id.live_title, title)
         // The animations show AirPods Pro and there is none for a single one.
         val animated = content.model?.displayName == "AirPods Pro" && (showCase || content.worn.size != 1)
-        val still = if (showCase) content.model?.caseRes ?: R.drawable.airpods else content.picture
-        addView(
-            R.id.live_picture, when {
-                !animated -> RemoteViews(context.packageName, R.layout.live_popup_image).apply { setImageViewResource(R.id.live_image, still) }
-                content.bothWorn && !showCase -> RemoteViews(context.packageName, R.layout.live_popup_buds)
-                else -> RemoteViews(context.packageName, R.layout.live_popup_case)
-            }
-        )
+        val picture = when {
+            animated && content.bothWorn && !showCase -> R.drawable.live_buds
+            animated -> R.drawable.live_case
+            showCase -> content.model?.caseRes ?: R.drawable.airpods
+            else -> content.picture
+        }
+        setImageViewResource(R.id.live_picture, picture)
         val columns = listOf(
             Triple(BatteryComponent.LEFT, R.id.live_left, R.id.live_left_ring to R.id.live_left_level),
             Triple(BatteryComponent.RIGHT, R.id.live_right, R.id.live_right_ring to R.id.live_right_level),
