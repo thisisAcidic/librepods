@@ -29,7 +29,7 @@ class LiveUpdatePolicyTest {
         policy.onConnected()
         repeat(10) {
             policy.onDisconnected()
-            time += 5_000
+            time += 3_000
             assertFalse(policy.onConnected())
         }
     }
@@ -38,19 +38,34 @@ class LiveUpdatePolicyTest {
     fun `repeated disconnect signals do not extend the grace period`() {
         policy.onConnected()
         policy.onDisconnected()
-        time += 59_000
+        time += 4_000
         policy.onDisconnected()
         time += 2_000
         assertTrue(policy.onConnected())
     }
 
     @Test
-    fun `a takeover stays silent but the next connection does not`() {
-        policy.onTakeOver()
+    fun `connecting for playback stays silent but the next connection does not`() {
+        policy.onPlayback()
         time += 2_000
         assertFalse(policy.onConnected())
         policy.onDisconnected()
-        time += 120_000
+        time += 20_000
+        assertTrue(policy.onConnected())
+    }
+
+    @Test
+    fun `connecting again soon without playback pops up`() {
+        policy.onConnected()
+        policy.onDisconnected()
+        time += 10_000
+        assertTrue(policy.onConnected())
+    }
+
+    @Test
+    fun `playback long before connecting does not matter`() {
+        policy.onPlayback()
+        time += 60_000
         assertTrue(policy.onConnected())
     }
 

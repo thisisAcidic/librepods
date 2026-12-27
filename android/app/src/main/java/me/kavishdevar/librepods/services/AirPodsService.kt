@@ -2707,7 +2707,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         Log.d(TAG, "Taking over audio")
-        liveUpdate.policy.onTakeOver()
+        // Music may be paused by now, so connecting could not tell.
+        if (takingOverFor == "music" && !manualTakeOverAfterReversed) liveUpdate.policy.onPlayback()
 //        CrossDevice.sendRemotePacket(CrossDevicePackets.REQUEST_DISCONNECT.packet)
         Log.d(TAG, macAddress)
 
@@ -2766,6 +2767,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     ) {
         if (BluetoothConnectionManager.aacpSocket != null && BluetoothConnectionManager.aacpSocket?.isConnected == true) return
         Log.d(TAG, "<LogCollector:Start> Connecting to socket")
+        if (getSystemService(AudioManager::class.java).isMusicActive) liveUpdate.policy.onPlayback()
         val uuid: ParcelUuid = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
 //        if (!isConnectedLocally) {
         val socket = try {

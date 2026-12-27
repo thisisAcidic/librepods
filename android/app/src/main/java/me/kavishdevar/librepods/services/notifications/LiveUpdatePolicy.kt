@@ -10,26 +10,26 @@ import me.kavishdevar.librepods.data.BatteryStatus
 class LiveUpdatePolicy(private val now: () -> Long) {
     private var connected = false
     private var disconnectedAt: Long? = null
-    private var takeOverAt: Long? = null
+    private var playbackAt: Long? = null
     private var listeningMode: Int? = null
     private var phoneChangedModeAt: Long? = null
     private var budsLow = false
     private var caseLow = false
 
-    /** The user just started playback here, so the connection that follows is no news. */
+    /** Something plays here before the AirPods connect, so the connection that follows is no news. */
     @Synchronized
-    fun onTakeOver() {
-        takeOverAt = now()
+    fun onPlayback() {
+        playbackAt = now()
     }
 
-    /** True when this is a new connection and not a short dropout, a quick switch back or a takeover. */
+    /** True for every new connection, except after playback started here or when the connection only dropped briefly. */
     @Synchronized
     fun onConnected(): Boolean {
         if (connected) return false
         connected = true
         val since = disconnectedAt?.let { now() - it }
-        val takenOver = takeOverAt?.let { now() - it < TAKE_OVER_WINDOW_MS } == true
-        return !takenOver && (since == null || since >= RECONNECT_GRACE_MS)
+        val forPlayback = playbackAt?.let { now() - it < PLAYBACK_WINDOW_MS } == true
+        return !forPlayback && (since == null || since >= RECONNECT_GRACE_MS)
     }
 
     @Synchronized
@@ -74,8 +74,8 @@ class LiveUpdatePolicy(private val now: () -> Long) {
     private val Battery.isDraining get() = status == BatteryStatus.NOT_CHARGING
 
     companion object {
-        const val RECONNECT_GRACE_MS = 60_000L
-        const val TAKE_OVER_WINDOW_MS = 15_000L
+        const val RECONNECT_GRACE_MS = 5_000L
+        const val PLAYBACK_WINDOW_MS = 15_000L
         const val PHONE_CHANGE_WINDOW_MS = 3_000L
         const val LOW_LEVEL = 15
         const val RECOVERED_LEVEL = 30
