@@ -2550,6 +2550,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 Log.d(TAG, "ownsConnection is 0, bailing takeover")
                 return
             }
+            if (takingOverFor != "call" && !manualTakeOverAfterReversed && !earDetectionNotification.status.contains(0x00.toByte())) {
+                Log.d(TAG, "connected, but no AirPod is in ear, not taking over audio")
+                return
+            }
             if (aacpManager.getControlCommandStatus(AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION)?.value[0]?.toInt() != 1 || (aacpManager.audioSource?.mac != localMac && aacpManager.audioSource?.type != AACPManager.Companion.AudioSourceType.NONE)) {
                 if (disconnectedBecauseReversed) {
                     if (manualTakeOverAfterReversed) {
