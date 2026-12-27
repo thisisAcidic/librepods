@@ -95,6 +95,7 @@ import me.kavishdevar.librepods.presentation.theme.DesignSystem
 import me.kavishdevar.librepods.presentation.theme.LocalDesignSystem
 import me.kavishdevar.librepods.presentation.theme.MaterialTypography
 import me.kavishdevar.librepods.presentation.viewmodel.AppSettingsViewModel
+import me.kavishdevar.librepods.shell.ShellClient
 import me.kavishdevar.librepods.utils.XposedState
 import java.util.concurrent.TimeUnit
 
@@ -204,6 +205,41 @@ fun AppSettingsScreen(
             )
 
             StyledList(title = stringResource(R.string.popup_animations)) {
+                StyledToggle(
+                    label = stringResource(R.string.show_live_update),
+                    description = stringResource(R.string.show_live_update_description),
+                    checked = state.showLiveUpdate,
+                    onCheckedChange = viewModel::setShowLiveUpdate,
+                )
+
+                StyledToggle(
+                    label = stringResource(R.string.show_dynamic_island),
+                    description = stringResource(R.string.show_dynamic_island_description),
+                    checked = state.showDynamicIsland,
+                    onCheckedChange = viewModel::setShowDynamicIsland,
+                    enabled = state.showLiveUpdate
+                )
+
+                StyledToggle(
+                    label = stringResource(R.string.airpods_microphone),
+                    description = stringResource(
+                        if (ShellClient.isGranted()) R.string.airpods_microphone_description
+                        else R.string.airpods_microphone_needs_shizuku
+                    ),
+                    checked = state.airPodsMicrophone,
+                    onCheckedChange = viewModel::setAirPodsMicrophone,
+                )
+
+                StyledToggle(
+                    label = stringResource(R.string.fast_switch),
+                    description = stringResource(
+                        if (ShellClient.isGranted()) R.string.fast_switch_description
+                        else R.string.airpods_microphone_needs_shizuku
+                    ),
+                    checked = state.fastSwitch,
+                    onCheckedChange = viewModel::setFastSwitch,
+                )
+
                 StyledToggle(
                     label = stringResource(R.string.show_bottom_sheet_popup),
                     description = stringResource(R.string.show_bottom_sheet_popup_description),

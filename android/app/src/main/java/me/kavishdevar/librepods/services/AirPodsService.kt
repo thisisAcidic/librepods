@@ -47,6 +47,7 @@ import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.graphics.Color
 import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Binder
@@ -55,6 +56,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
 import android.telecom.TelecomManager
@@ -101,7 +103,13 @@ import me.kavishdevar.librepods.data.CustomEq
 import me.kavishdevar.librepods.data.StemAction
 import me.kavishdevar.librepods.data.XposedRemotePrefProvider
 import me.kavishdevar.librepods.data.isHeadTrackingData
+import me.kavishdevar.librepods.presentation.overlays.DynamicIsland
 import me.kavishdevar.librepods.presentation.overlays.IslandType
+import me.kavishdevar.librepods.services.notifications.LiveUpdateNotification
+import me.kavishdevar.librepods.audio.MicrophoneRelay
+import me.kavishdevar.librepods.health.HeartRateMonitor
+import me.kavishdevar.librepods.shell.MicrophoneInjector
+import me.kavishdevar.librepods.shell.ShellClient
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.presentation.overlays.PopupWindow
 import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
@@ -135,6 +143,8 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val TAG = "AirPodsService"
+private const val RELEASE_DELAY_MS = 10_000L
+private const val SWITCH_SETTLE_MS = 8_000L
 
 object ServiceManager {
     private var service: AirPodsService? = null
@@ -234,6 +244,11 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private var handleIncomingCallOnceConnected = false
 
     lateinit var bleManager: BLEManager
+    private lateinit var liveUpdate: LiveUpdateNotification
+    private lateinit var microphoneRelay: MicrophoneRelay
+    private lateinit var shellClient: ShellClient
+    private lateinit var heartRateMonitor: HeartRateMonitor
+    private val liveUpdateEnabled get() = sharedPreferences.getBoolean("show_live_update_notification", true)
 
     companion object {
         init {
@@ -259,9 +274,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             }
             Log.d(TAG, "Device status changed")
             if (BluetoothConnectionManager.aacpSocket?.isConnected == true) return
-            val leftLevel = bleManager.getMostRecentStatus()?.leftBattery ?: 0
-            val rightLevel = bleManager.getMostRecentStatus()?.rightBattery ?: 0
-            val caseLevel = bleManager.getMostRecentStatus()?.caseBattery ?: 0
+            val leftLevel = bleManager.getMostRecentStatus()?.leftBattery
+            val rightLevel = bleManager.getMostRecentStatus()?.rightBattery
+            val caseLevel = bleManager.getMostRecentStatus()?.caseBattery
             val leftCharging = bleManager.getMostRecentStatus()?.isLeftCharging
             val rightCharging = bleManager.getMostRecentStatus()?.isRightCharging
             val caseCharging = bleManager.getMostRecentStatus()?.isCaseCharging
@@ -292,9 +307,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         ?: "AirPods"
                 )
                 if (BluetoothConnectionManager.aacpSocket?.isConnected == true) return
-                val leftLevel = bleManager.getMostRecentStatus()?.leftBattery ?: 0
-                val rightLevel = bleManager.getMostRecentStatus()?.rightBattery ?: 0
-                val caseLevel = bleManager.getMostRecentStatus()?.caseBattery ?: 0
+                val leftLevel = bleManager.getMostRecentStatus()?.leftBattery
+                val rightLevel = bleManager.getMostRecentStatus()?.rightBattery
+                val caseLevel = bleManager.getMostRecentStatus()?.caseBattery
                 val leftCharging = bleManager.getMostRecentStatus()?.isLeftCharging
                 val rightCharging = bleManager.getMostRecentStatus()?.isRightCharging
                 val caseCharging = bleManager.getMostRecentStatus()?.isCaseCharging
@@ -308,6 +323,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     caseCharging = caseCharging == true
                 )
                 sendBatteryBroadcast()
+                if (liveUpdateEnabled) liveUpdate.checkCase(batteryNotification.getBattery())
             } else {
                 Log.d(TAG, "Lid closed")
             }
@@ -326,9 +342,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         override fun onBatteryChanged(device: BLEManager.AirPodsStatus) {
             if (BluetoothConnectionManager.aacpSocket?.isConnected == true) return
-            val leftLevel = bleManager.getMostRecentStatus()?.leftBattery ?: 0
-            val rightLevel = bleManager.getMostRecentStatus()?.rightBattery ?: 0
-            val caseLevel = bleManager.getMostRecentStatus()?.caseBattery ?: 0
+            val leftLevel = bleManager.getMostRecentStatus()?.leftBattery
+            val rightLevel = bleManager.getMostRecentStatus()?.rightBattery
+            val caseLevel = bleManager.getMostRecentStatus()?.caseBattery
             val leftCharging = bleManager.getMostRecentStatus()?.isLeftCharging
             val rightCharging = bleManager.getMostRecentStatus()?.isRightCharging
             val caseCharging = bleManager.getMostRecentStatus()?.isCaseCharging
@@ -421,6 +437,20 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         ServiceManager.setService(this)
         startForegroundNotification()
+        val island = DynamicIsland(
+            this,
+            isEnabled = { sharedPreferences.getBoolean("show_dynamic_island", false) },
+            onStatusIconsHidden = { hidden ->
+                runCatching { shellClient.service?.setStatusIconsHidden(hidden) }
+                    .onFailure { Log.w(TAG, "could not change the status icons", it) }
+            },
+            onOpen = ::startMainActivity
+        )
+        liveUpdate = LiveUpdateNotification(this, island)
+        aacpManager.onListeningModeSent = liveUpdate.policy::onModeSetFromPhone
+        microphoneRelay = MicrophoneRelay(aacpManager)
+        shellClient = ShellClient(this, ::onShellChanged)
+        heartRateMonitor = HeartRateMonitor(this, sharedPreferences, aacpManager)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             initGestureDetector()
         } else {
@@ -560,6 +590,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                             "Cycling ANC mode from $currentMode to $nextMode"
                         )
                     }
+                } else if (intent?.action == LiveUpdateNotification.ACTION_DISMISSED) {
+                    liveUpdate.onDismissed()
                 } else  if (intent?.action == "me.kavishdevar.librepods.CONVO_DETECT") {
                     if (intent.hasExtra("enabled")) {
                         val enabled = intent.getBooleanExtra("enabled", false)
@@ -580,6 +612,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             )
         }
         val audioManager = this@AirPodsService.getSystemService(AUDIO_SERVICE) as AudioManager
+        audioManager.registerAudioRecordingCallback(recordingCallback, switchHandler)
         MediaController.initialize(
             audioManager, this@AirPodsService.getSharedPreferences(
                 "settings", MODE_PRIVATE
@@ -880,10 +913,15 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     )
                 }
 
-                if (batteryNotification.getBattery()[0].status == BatteryStatus.CHARGING && batteryNotification.getBattery()[1].status == BatteryStatus.CHARGING) {
-                    disconnectAudio(this@AirPodsService, device)
-                } else {
-                    connectAudio(this@AirPodsService, device)
+                val nowBothCharging = batteryNotification.getBattery()[0].status == BatteryStatus.CHARGING && batteryNotification.getBattery()[1].status == BatteryStatus.CHARGING
+                // Only on a change: every battery report would otherwise pull the audio back from another device.
+                if (nowBothCharging != bothCharging) {
+                    bothCharging = nowBothCharging
+                    if (nowBothCharging) {
+                        disconnectAudio(this@AirPodsService, device)
+                    } else {
+                        connectAudio(this@AirPodsService, device)
+                    }
                 }
             }
 
@@ -902,6 +940,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     "Ear Detection: ${earDetectionNotification.status[0]} ${earDetectionNotification.status[1]}"
                 )
                 processEarDetectionChange(earDetection)
+                if (liveUpdateEnabled) liveUpdate.onWorn(wornAirPods())
+                updateMicrophone()
+                updateHeartRate()
             }
 
             override fun onConversationAwarenessReceived(conversationAwareness: ByteArray) {
@@ -931,6 +972,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         ?.get(0) ?: 0x00.toByte()))
                     sendANCBroadcast()
                     updateNoiseControlWidget()
+                    if (liveUpdateEnabled) liveUpdate.onListeningMode(ancNotification.status)
                 }
             }
 
@@ -1230,6 +1272,12 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
+    private fun wornAirPods(): Set<Int> {
+        val primary = batteryNotification.primary
+        val secondary = if (primary == BatteryComponent.LEFT) BatteryComponent.RIGHT else BatteryComponent.LEFT
+        return listOf(primary, secondary).filterIndexed { index, _ -> earDetectionNotification.status[index] == 0x00.toByte() }.toSet()
+    }
+
     private fun processEarDetectionChange(earDetection: ByteArray) {
         var inEar: Boolean
         val inEarData = listOf(
@@ -1307,7 +1355,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         MediaController.sendPlay()
                         MediaController.iPausedTheMedia = false
                     }
-                } else {
+                } else if (newInEarData != listOf(false, false)) {
+                    // The "both removed" case is already handled by the sendPause(force=true) branch above.
                     MediaController.sendPause()
                 }
             }
@@ -1467,6 +1516,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         when (key) {
             "name" -> config.deviceName = preferences.getString(key, "AirPods") ?: "AirPods"
             "mac_address" -> macAddress = preferences.getString(key, "") ?: ""
+            "airpods_microphone" -> updateMicrophone()
+            HeartRateMonitor.PREFERENCE -> updateHeartRate()
             "automatic_ear_detection" -> config.earDetectionEnabled =
                 preferences.getBoolean(key, true)
 
@@ -1640,6 +1691,35 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         _packetLogsFlow.value = emptySet()
     }
 
+    private fun onShellChanged() {
+        val shell = shellClient.service
+        if (shell != null && localMac.isEmpty()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                localMac = runCatching { shell.bluetoothAddress }.getOrDefault("")
+                config.selfMacAddress = localMac
+                sharedPreferences.edit { putString("self_mac_address", localMac) }
+            }
+        }
+        updateMicrophone()
+    }
+
+    /** The AirPods microphone is offered to other apps while at least one AirPod is worn. */
+    private fun updateMicrophone() {
+        val worn = earDetectionNotification.status.contains(0x00.toByte())
+        val offer = worn && BluetoothConnectionManager.aacpSocket?.isConnected == true
+                && sharedPreferences.getBoolean("airpods_microphone", true)
+        microphoneRelay.setTarget(if (offer) shellClient.service else null)
+    }
+
+    private fun updateHeartRate() {
+        heartRateMonitor.update(
+            firmware = airpodsInstance?.version3,
+            supported = airpodsInstance?.model?.capabilities?.contains(Capability.HRM) == true
+                    && BluetoothConnectionManager.aacpSocket?.isConnected == true,
+            worn = earDetectionNotification.status.contains(0x00.toByte())
+        )
+    }
+
     override fun onBind(intent: Intent?): IBinder {
         return LocalBinder()
     }
@@ -1657,7 +1737,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     var popupShown = false
     fun showPopup(service: Service, name: String) {
-        if (!sharedPreferences.getBoolean("show_bottom_sheet_popup", true)) {
+        if (!sharedPreferences.getBoolean("show_bottom_sheet_popup", false)) {
             return
         }
         if (!Settings.canDrawOverlays(service)) {
@@ -1684,7 +1764,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         otherDeviceName: String? = null
     ) {
         Log.d(TAG, "Showing island window")
-        if (!sharedPreferences.getBoolean("show_island_popup", true)) {
+        if (!sharedPreferences.getBoolean("show_island_popup", false)) {
             return
         }
         if (!Settings.canDrawOverlays(service)) {
@@ -1914,9 +1994,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             val caseBattery =
                 batteryNotification.getBattery().find { it.component == BatteryComponent.CASE }
 
-            it.setTextViewText(R.id.left_battery_widget, leftBattery?.let {
-                "${it.level}%"
-            } ?: "")
+            it.setTextViewText(R.id.left_battery_widget, leftBattery?.displayLabel() ?: "")
             it.setProgressBar(
                 R.id.left_battery_progress, 100, leftBattery?.level ?: 0, false
             )
@@ -1925,9 +2003,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 if (leftBattery?.status == BatteryStatus.CHARGING || leftBattery?.status == BatteryStatus.OPTIMIZED_CHARGING) View.VISIBLE else View.GONE
             )
 
-            it.setTextViewText(R.id.right_battery_widget, rightBattery?.let {
-                "${it.level}%"
-            } ?: "")
+            it.setTextViewText(R.id.right_battery_widget, rightBattery?.displayLabel() ?: "")
             it.setProgressBar(
                 R.id.right_battery_progress, 100, rightBattery?.level ?: 0, false
             )
@@ -1936,9 +2012,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 if (rightBattery?.status == BatteryStatus.CHARGING || rightBattery?.status == BatteryStatus.OPTIMIZED_CHARGING ) View.VISIBLE else View.GONE
             )
 
-            it.setTextViewText(R.id.case_battery_widget, caseBattery?.let {
-                "${it.level}%"
-            } ?: "")
+            it.setTextViewText(R.id.case_battery_widget, caseBattery?.displayLabel() ?: "")
             it.setProgressBar(
                 R.id.case_battery_progress, 100, caseBattery?.level ?: 0, false
             )
@@ -2048,7 +2122,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        if (BluetoothConnectionManager.aacpSocket == null) {
+        if (connected && BluetoothConnectionManager.aacpSocket == null) {
             return
         }
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
@@ -2059,7 +2133,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                         """${
                         batteryList?.find { it.component == BatteryComponent.LEFT }?.let {
                             if (it.status != BatteryStatus.DISCONNECTED) {
-                                "L: ${if (it.status == BatteryStatus.CHARGING) "⚡" else ""} ${it.level}%"
+                                "L: ${if (it.status == BatteryStatus.CHARGING) "⚡" else ""} ${it.displayLabel()}"
                             } else {
                                 ""
                             }
@@ -2067,7 +2141,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     } ${
                         batteryList?.find { it.component == BatteryComponent.RIGHT }?.let {
                             if (it.status != BatteryStatus.DISCONNECTED) {
-                                "R: ${if (it.status == BatteryStatus.CHARGING) "⚡" else ""} ${it.level}%"
+                                "R: ${if (it.status == BatteryStatus.CHARGING) "⚡" else ""} ${it.displayLabel()}"
                             } else {
                                 ""
                             }
@@ -2075,7 +2149,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     } ${
                         batteryList?.find { it.component == BatteryComponent.CASE }?.let {
                             if (it.status != BatteryStatus.DISCONNECTED) {
-                                "Case: ${if (it.status == BatteryStatus.CHARGING) "⚡" else ""} ${it.level}%"
+                                "Case: ${if (it.status == BatteryStatus.CHARGING) "⚡" else ""} ${it.displayLabel()}"
                             } else {
                                 ""
                             }
@@ -2095,10 +2169,30 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
             val updatedNotification = updatedNotificationBuilder.build()
 
-            notificationManager.notify(2, updatedNotification)
+            // The live update replaces the plain status notification, except for its "Reconnect" button.
+            if (liveUpdateEnabled) {
+                val model = airpodsInstance?.model
+                // The own name of the AirPods often needs two lines, so the model comes first.
+                liveUpdate.update(
+                    model?.displayName ?: airpodsName ?: config.deviceName,
+                    model,
+                    batteryNotification.getBattery(),
+                    ancNotification.status
+                )
+            } else {
+                liveUpdate.cancel()
+            }
+            if (liveUpdateEnabled && !disconnectedBecauseReversed) {
+                notificationManager.cancel(2)
+            } else {
+                notificationManager.notify(2, updatedNotification)
+            }
             notificationManager.cancel(1)
         } else if (!connected) {
             notificationManager.cancel(2)
+            liveUpdate.onDisconnected()
+            updateMicrophone()
+            heartRateMonitor.onDisconnected()
         } else if (!config.bleOnlyMode && BluetoothConnectionManager.aacpSocket?.isConnected != true) {
             showSocketConnectionFailureNotification("BluetoothConnectionManager.aacpSocket? created, but not connected. Check logs")
         }
@@ -2210,7 +2304,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private fun resToUri(resId: Int): Uri? {
         return try {
             Uri.Builder().scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
-                .authority("me.kavishdevar.librepods")
+                .authority(packageName)
                 .appendPath(applicationContext.resources.getResourceTypeName(resId))
                 .appendPath(applicationContext.resources.getResourceEntryName(resId)).build()
         } catch (_: Resources.NotFoundException) {
@@ -2357,7 +2451,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     device.METADATA_MANUFACTURER_NAME,
                     instance.model.manufacturer.toByteArray()
                 ) && SystemApisUtils.setMetadata(
-                    device, device.METADATA_COMPANION_APP, "me.kavishdevar.librepods".toByteArray()
+                    device, device.METADATA_COMPANION_APP, packageName.toByteArray()
                 ) && SystemApisUtils.setMetadata(
                     device,
                     device.METADATA_UNTETHERED_CASE_LOW_BATTERY_THRESHOLD,
@@ -2428,6 +2522,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     val externalBroadcastFilter = IntentFilter().apply {
         addAction("me.kavishdevar.librepods.SET_ANC_MODE")
         addAction("me.kavishdevar.librepods.CONVO_DETECT")
+        addAction(LiveUpdateNotification.ACTION_DISMISSED)
     }
     var externalBroadcastReceiver: BroadcastReceiver? = null
 
@@ -2472,8 +2567,21 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             TAG, "owns connection: $ownsConnection"
         )
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
-            if (!XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false) || ownsConnection == 0) {
-                Log.d(TAG, "not taking over, vendorid is probably not set to apple")
+            val hasVendorIdHook = XposedRemotePrefProvider.create().getBoolean("vendor_id_hook", false)
+            if (startHeadTrackingAgain && !hasVendorIdHook) {
+                Log.d(TAG, "no vendor_id_hook, head tracking running without AAP takeover")
+                return
+            }
+            if (hasVendorIdHook && ownsConnection == 0) {
+                Log.d(TAG, "ownsConnection is 0, bailing takeover")
+                return
+            }
+            if (takingOverFor != "call" && !manualTakeOverAfterReversed && !earDetectionNotification.status.contains(0x00.toByte())) {
+                Log.d(TAG, "connected, but no AirPod is in ear, not taking over audio")
+                return
+            }
+            if (takingOverFor == "music" && SystemClock.elapsedRealtime() - switchStartedAt < SWITCH_SETTLE_MS) {
+                Log.d(TAG, "players restart while the output changes, already taking over")
                 return
             }
             if (aacpManager.getControlCommandStatus(AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION)?.value[0]?.toInt() != 1 || (aacpManager.audioSource?.mac != localMac && aacpManager.audioSource?.type != AACPManager.Companion.AudioSourceType.NONE)) {
@@ -2517,7 +2625,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
                 CoroutineScope(Dispatchers.IO).launch {
                     delay(500) // a2dp takes time, and so does taking control + AirPods pause it for no reason after connecting
-                    if (takingOverFor == "music") {
+                    if (takingOverFor == "music" && fastSwitchEnabled && shellClient.service != null) {
+                        return@launch // nothing was paused
+                    } else if (takingOverFor == "music") {
                         Log.d(TAG, "Resuming music after taking control")
                         MediaController.sendPlay(replayWhenPaused = true)
                     } else if (startHeadTrackingAgain) {
@@ -2556,10 +2666,13 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
 
-        val shouldTakeOverPState = when (takingOverFor) {
+        // Without AirPods nearby every playback would stop for seconds while the connection attempt runs.
+        val fastSwitch = fastSwitchEnabled && shellClient.service != null
+                && (manualTakeOverAfterReversed || bleManager.getMostRecentStatus() != null)
+        val shouldTakeOverPState = fastSwitch || when (takingOverFor) {
             "music" -> config.takeoverWhenMediaStart
             "call" -> config.takeoverWhenRingingCall
-            else -> false
+            else -> false // "recording" is only taken over with fast switching
         }
 
         if (!shouldTakeOverPState) {
@@ -2567,7 +2680,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
 
-        val shouldTakeOver = when (bleManager.getMostRecentStatus()?.connectionState) {
+        val shouldTakeOver = fastSwitch || when (bleManager.getMostRecentStatus()?.connectionState) {
             "Disconnected" -> config.takeoverWhenDisconnected
             "Idle" -> config.takeoverWhenIdle
             "Music" -> config.takeoverWhenMusic
@@ -2582,15 +2695,20 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
 
-        if (takingOverFor == "music") {
+        if (takingOverFor == "music" && fastSwitch) {
+            // Muted below instead. Pausing would look like a failed start: some players need seconds to react to play again.
+            switchStartedAt = SystemClock.elapsedRealtime()
+        } else if (takingOverFor == "music") {
             Log.d(TAG, "Pausing music so that it doesn't play through speakers")
             MediaController.pausedWhileTakingOver = true
             MediaController.sendPause(true)
-        } else {
+        } else if (takingOverFor == "call") {
             handleIncomingCallOnceConnected = true
         }
 
         Log.d(TAG, "Taking over audio")
+        // Music may be paused by now and calls are only ringing, so connecting could not tell.
+        if (!manualTakeOverAfterReversed) liveUpdate.policy.onAudioInUse()
 //        CrossDevice.sendRemotePacket(CrossDevicePackets.REQUEST_DISCONNECT.packet)
         Log.d(TAG, macAddress)
 
@@ -2611,8 +2729,22 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 // Set a temporary connecting state
 //                isConnectedLocally = false // Keep as false since we're not actually connecting to L2CAP
             } else {
+                // The shell needs no open socket and is faster when it starts first.
+                val switched = switchAudioWithShell(device, true, muteMusic = fastSwitch && takingOverFor == "music")
                 connectToSocket(bluetoothAdapter, device!!)
-                connectAudio(this, device)
+                if (!switched) connectAudio(this, device)
+                CoroutineScope(Dispatchers.IO).launch {
+                    delay(1500)
+                    if (aacpManager.connectedDevices.any { it.mac != localMac }) {
+                        Log.d(TAG, "other device owns connection, sending AAP hijack")
+                        aacpManager.sendControlCommand(
+                            AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION.value, 1
+                        )
+                        aacpManager.sendMediaInformataion(localMac)
+                        aacpManager.sendSmartRoutingShowUI(localMac)
+                        aacpManager.sendHijackRequest(localMac)
+                    }
+                }
 //                isConnectedLocally = true
             }
         }
@@ -2635,6 +2767,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     ) {
         if (BluetoothConnectionManager.aacpSocket != null && BluetoothConnectionManager.aacpSocket?.isConnected == true) return
         Log.d(TAG, "<LogCollector:Start> Connecting to socket")
+        val audioManager = getSystemService(AudioManager::class.java)
+        if (audioManager.isMusicActive || audioManager.mode != AudioManager.MODE_NORMAL) liveUpdate.policy.onAudioInUse()
         val uuid: ParcelUuid = ParcelUuid.fromString("74ec2172-0bad-4d01-8f77-997b2be0722a")
 //        if (!isConnectedLocally) {
         val socket = try {
@@ -2771,11 +2905,16 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
                     while (socket.isConnected) {
                         try {
-                            val buffer = ByteArray(1024)
+                            val buffer = ByteArray(2048)
                             val bytesRead = it.inputStream.read(buffer)
                             var data: ByteArray
                             if (bytesRead > 0) {
                                 data = buffer.copyOfRange(0, bytesRead)
+                                // Arrives many times per second, so it skips logging and broadcasts.
+                                if (bytesRead > 4 && data[4] == AACPManager.Companion.Opcodes.MICROPHONE_STREAM) {
+                                    microphoneRelay.onPacket(data)
+                                    continue
+                                }
                                 sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DATA).apply {
                                     putExtra("data", buffer.copyOfRange(0, bytesRead))
                                     setPackage(packageName)
@@ -2789,6 +2928,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                                     batteryNotification.getBattery()
                                 )
 
+                                heartRateMonitor.onPacket(data)
                                 aacpManager.receivePacket(data)
 
                                 if (!isHeadTrackingData(data)) {
@@ -2953,7 +3093,72 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         return ancNotification.status
     }
 
+    private val fastSwitchEnabled get() = sharedPreferences.getBoolean("fast_switch", true)
+    private val switchHandler = Handler(Looper.getMainLooper())
+    private val releaseRunnable = Runnable { releaseForOtherDevices() }
+    private var musicWasActive = false
+    private var recordingWasActive = false
+    private var switchStartedAt = -SWITCH_SETTLE_MS
+    private var bothCharging: Boolean? = null
+
+    /** Gives the AirPods free a moment after playback stops, so that another device can pick them up. */
+    fun onMusicActive(active: Boolean) {
+        if (active == musicWasActive) return
+        musicWasActive = active
+        switchHandler.removeCallbacks(releaseRunnable)
+        if (!active) switchHandler.postDelayed(releaseRunnable, RELEASE_DELAY_MS)
+    }
+
+    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            val active = configs.any { it.clientAudioSource in MicrophoneInjector.SOURCES }
+            if (active == recordingWasActive) return
+            recordingWasActive = active
+            switchHandler.removeCallbacks(releaseRunnable)
+            if (!active) {
+                switchHandler.postDelayed(releaseRunnable, RELEASE_DELAY_MS)
+            } else if (sharedPreferences.getBoolean("airpods_microphone", true)
+                && BluetoothConnectionManager.aacpSocket?.isConnected != true
+            ) {
+                takeOver("recording")
+            }
+        }
+    }
+
+    private fun releaseForOtherDevices() {
+        val audioManager = getSystemService(AudioManager::class.java)
+        if (!fastSwitchEnabled || shellClient.service == null || device == null) return
+        if (BluetoothConnectionManager.aacpSocket?.isConnected != true) return
+        if (audioManager.isMusicActive) return
+        if (audioManager.mode != AudioManager.MODE_NORMAL || audioManager.activeRecordingConfigurations.isNotEmpty()) {
+            switchHandler.postDelayed(releaseRunnable, RELEASE_DELAY_MS)
+            return
+        }
+        Log.d(TAG, "playback stopped, releasing AirPods for other devices")
+        disconnectAudio(this, device)
+        disconnectAirPods()
+    }
+
+    /** Returns false when there are no shell rights and the caller has to use its own way. */
+    private fun switchAudioWithShell(
+        device: BluetoothDevice?, connected: Boolean, muteMusic: Boolean = false
+    ): Boolean {
+        val shell = shellClient.service ?: return false
+        val address = device?.address ?: return false
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val done = shell.setAudioConnected(address, connected, muteMusic)
+                Log.d(TAG, "shell set audio connected=$connected: $done")
+            } catch (e: Exception) {
+                Log.e(TAG, "shell could not switch audio", e)
+            }
+            if (connected && MediaController.pausedWhileTakingOver) MediaController.sendPlay()
+        }
+        return true
+    }
+
     fun disconnectAudio(context: Context, device: BluetoothDevice?) {
+        if (switchAudioWithShell(device, false)) return
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
         if (checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED") == PackageManager.PERMISSION_GRANTED) {
             bluetoothAdapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
@@ -3011,6 +3216,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     fun connectAudio(context: Context, device: BluetoothDevice?) {
+        if (switchAudioWithShell(device, true)) return
         val bluetoothAdapter = context.getSystemService(BluetoothManager::class.java).adapter
 
         bluetoothAdapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
@@ -3106,6 +3312,12 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         Log.d(TAG, "Service stopped is being destroyed for some reason!")
 
         sharedPreferences.unregisterOnSharedPreferenceChangeListener(this)
+
+        microphoneRelay.setTarget(null)
+        getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(recordingCallback)
+        switchHandler.removeCallbacks(releaseRunnable)
+        shellClient.close()
+        liveUpdate.cancel()
 
         try {
             unregisterReceiver(bluetoothReceiver)

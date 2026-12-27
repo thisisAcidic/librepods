@@ -58,6 +58,7 @@ class AACPManager {
             const val SEND_CONNECTED_MAC: Byte = 0x14
             const val AUDIO_SOURCE_2: Byte = 0x0C // seems redundant?
             const val CUSTOM_EQ: Byte = 0x63
+            const val MICROPHONE_STREAM: Byte = 0x58
         }
 
         private val HEADER_BYTES = byteArrayOf(0x04, 0x00, 0x04, 0x00)
@@ -207,6 +208,8 @@ class AACPManager {
 
     var customEqCallback: ((CustomEq) -> Unit)? = null
 
+    var onListeningModeSent: (() -> Unit)? = null
+
     fun getControlCommandStatus(identifier: ControlCommandIdentifiers): ControlCommandStatus? {
         return controlCommandStatusList.find { it.identifier == identifier }
     }
@@ -215,7 +218,7 @@ class AACPManager {
         identifier: ControlCommandIdentifiers, value: ByteArray
     ) {
         val existingStatus = getControlCommandStatus(identifier)
-        if (existingStatus?.value.contentEquals(value)) {
+        if (existingStatus != null) {
             controlCommandStatusList.remove(existingStatus)
         }
         controlCommandListeners[identifier]?.forEach { listener ->
@@ -290,6 +293,7 @@ class AACPManager {
     }
 
     fun createControlCommandPacket(identifier: Byte, data: ByteArray): ByteArray {
+        if (identifier == ControlCommandIdentifiers.LISTENING_MODE.value) onListeningModeSent?.invoke()
         val opcode = byteArrayOf(Opcodes.CONTROL_COMMAND, 0x00)
         val payload = ByteArray(7)
 
@@ -300,6 +304,12 @@ class AACPManager {
         System.arraycopy(data, 0, payload, 3, dataLength)
 
         return payload
+    }
+
+    fun sendMicrophoneRequest(start: Boolean): Boolean {
+        val payload = if (start) byteArrayOf(0x09, 0x00, 0x00, 0x01, 0x82.toByte(), 0x00, 0x00, 0x00, 0x04, 0x96.toByte(), 0x00)
+        else byteArrayOf(0x02, 0x00, 0x03, 0x01)
+        return sendDataPacket(byteArrayOf(Opcodes.MICROPHONE_STREAM, 0x00, 0x00, 0x00) + payload)
     }
 
     fun sendDataPacket(data: ByteArray): Boolean {

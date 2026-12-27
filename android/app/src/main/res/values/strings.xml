@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_name" translatable="false">LibrePods</string>
+    <string name="app_name" translatable="false">LibrePods Fork</string>
     <string name="app_description">Liberate your AirPods from Apple\'s ecosystem.</string>
     <string name="app_widget_description">See your AirPods battery status right from your home screen!</string>
     <string name="accessibility">Accessibility</string>
@@ -289,4 +289,32 @@
     <string name="eq_low">Low</string>
     <string name="eq_mid">Mid</string>
     <string name="eq_high">High</string>
+    <string name="show_live_update">Native popup</string>
+    <string name="show_live_update_description">Show battery and listening mode as a live notification. It pops up when the AirPods connect, when you change the mode on the AirPods, and once when a battery is low.</string>
+    <string name="show_dynamic_island">Island around the camera</string>
+    <string name="show_dynamic_island_description">Replaces the native popup with a window that grows out of the camera. Tap it to see all batteries. Needs permission to appear on top of other apps.</string>
+    <string name="airpods_microphone">AirPods microphone for all apps</string>
+    <string name="airpods_microphone_description">Voice messages and calls in apps use the high quality microphone of your AirPods.</string>
+    <string name="airpods_microphone_needs_shizuku">Needs Shizuku. Start Shizuku, then open LibrePods and allow access.</string>
+    <string name="fast_switch">Fast switching</string>
+    <string name="fast_switch_description">Takes the AirPods when something plays on this phone and releases them 10 seconds after it stops, so other devices can connect.</string>
+    <string name="heart_rate">Heart rate</string>
+    <string name="heart_rate_bpm">%1$d bpm</string>
+    <string name="heart_rate_waiting">Waiting for a value…</string>
+    <string name="heart_rate_measure">Measure heart rate</string>
+    <string name="heart_rate_measure_description">Measures while you wear the AirPods. Uses more of their battery.</string>
+    <string name="heart_rate_alert">Heart rate alert</string>
+    <string name="heart_rate_alert_description">Notifies you when your heart rate is above the limit, even during exercise. This is not medical advice.</string>
+    <string name="heart_rate_alert_threshold">Limit</string>
+    <string name="high_heart_rate">High heart rate</string>
+    <string name="high_heart_rate_notification_text">Your heart rate is %1$d bpm.</string>
+    <string name="heart_rate_health_connect">Save to Health Connect</string>
+    <string name="heart_rate_health_connect_description">Other health apps can then read your heart rate.</string>
+    <string name="live_update_channel_name">AirPods live notification</string>
+    <string name="live_update_channel_description">Battery and listening mode while the AirPods are connected</string>
+    <string name="live_update_low_case">Case battery at %1$d%%</string>
+    <string name="live_update_low_title">Low battery</string>
+    <string name="live_update_low_body">Charge soon</string>
+    <string name="live_update_mode">Mode</string>
+    <string name="live_update_case">Case</string>
 </resources>
