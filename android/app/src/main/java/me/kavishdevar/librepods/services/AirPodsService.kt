@@ -2154,7 +2154,14 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
             // The live update replaces the plain status notification, except for its "Reconnect" button.
             if (liveUpdateEnabled) {
-                liveUpdate.update(airpodsName ?: config.deviceName, batteryNotification.getBattery(), ancNotification.status)
+                val model = airpodsInstance?.model
+                // The own name of the AirPods often needs two lines, so the model comes first.
+                liveUpdate.update(
+                    model?.displayName ?: airpodsName ?: config.deviceName,
+                    model?.budsRes ?: R.drawable.airpods,
+                    batteryNotification.getBattery(),
+                    ancNotification.status
+                )
             } else {
                 liveUpdate.cancel()
             }
