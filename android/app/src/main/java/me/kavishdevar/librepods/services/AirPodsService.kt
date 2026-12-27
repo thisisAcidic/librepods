@@ -439,6 +439,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         startForegroundNotification()
         val island = DynamicIsland(
             this,
+            isEnabled = { sharedPreferences.getBoolean("show_dynamic_island", false) },
             onStatusIconsHidden = { hidden ->
                 runCatching { shellClient.service?.setStatusIconsHidden(hidden) }
                     .onFailure { Log.w(TAG, "could not change the status icons", it) }

@@ -290,7 +290,9 @@
     <string name="eq_mid">Mid</string>
     <string name="eq_high">High</string>
     <string name="show_live_update">Native popup</string>
-    <string name="show_live_update_description">Show battery and listening mode as a live notification. An island around the camera opens when the AirPods connect, when you change the mode on the AirPods, and once when a battery is low. Tap it to see all batteries. It needs permission to appear on top of other apps, otherwise a normal popup appears.</string>
+    <string name="show_live_update_description">Show battery and listening mode as a live notification. It pops up when the AirPods connect, when you change the mode on the AirPods, and once when a battery is low.</string>
+    <string name="show_dynamic_island">Island around the camera</string>
+    <string name="show_dynamic_island_description">Replaces the native popup with a window that grows out of the camera. Tap it to see all batteries. Needs permission to appear on top of other apps.</string>
     <string name="airpods_microphone">AirPods microphone for all apps</string>
     <string name="airpods_microphone_description">Voice messages and calls in apps use the high quality microphone of your AirPods.</string>
     <string name="airpods_microphone_needs_shizuku">Needs Shizuku. Start Shizuku, then open LibrePods and allow access.</string>
@@ -314,5 +316,7 @@
     <string name="live_update_low_case">Case battery at %1$d%%</string>
     <string name="live_update_low_title">Low battery</string>
     <string name="live_update_low_body">Charge soon</string>
+    <string name="live_update_left">L</string>
+    <string name="live_update_right">R</string>
     <string name="live_update_case">Case</string>
 </resources>

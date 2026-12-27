@@ -38,6 +38,7 @@ data class AppSettingsUiState(
     val showBottomSheetPopup: Boolean = false,
     val showIslandPopup: Boolean = false,
     val showLiveUpdate: Boolean = true,
+    val showDynamicIsland: Boolean = false,
     val airPodsMicrophone: Boolean = true,
     val fastSwitch: Boolean = true,
     val timeUntilFOSSPremiumExpiry: Long = 0L,
@@ -157,6 +158,7 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
                 showBottomSheetPopup = sharedPreferences.getBoolean("show_bottom_sheet_popup", false),
                 showIslandPopup = sharedPreferences.getBoolean("show_island_popup", false),
                 showLiveUpdate = sharedPreferences.getBoolean("show_live_update_notification", true),
+                showDynamicIsland = sharedPreferences.getBoolean("show_dynamic_island", false),
                 airPodsMicrophone = sharedPreferences.getBoolean("airpods_microphone", true),
                 fastSwitch = sharedPreferences.getBoolean("fast_switch", true),
                 m3eEnabled = sharedPreferences.getBoolean("m3e_enabled", true)
@@ -258,6 +260,11 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
     fun setShowIslandPopup(enabled: Boolean) {
         sharedPreferences.edit { putBoolean("show_island_popup", enabled) }
         _uiState.update { it.copy(showIslandPopup = enabled) }
+    }
+
+    fun setShowDynamicIsland(enabled: Boolean) {
+        sharedPreferences.edit { putBoolean("show_dynamic_island", enabled) }
+        _uiState.update { it.copy(showDynamicIsland = enabled) }
     }
 
     fun setShowLiveUpdate(enabled: Boolean) {

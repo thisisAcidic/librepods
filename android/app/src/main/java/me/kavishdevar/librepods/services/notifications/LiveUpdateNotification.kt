@@ -134,8 +134,8 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         // A second event while one is still on screen only replaces its text.
         val visible = SystemClock.elapsedRealtime() < headsUpUntil
         headsUpUntil = SystemClock.elapsedRealtime() + HEADS_UP_MS
-        posted = content
-        manager.notify(ID, build(content, alertOnce = visible, silent = false))
+        posted = null // the quiet version with the picture for the capsule has to follow
+        manager.notify(ID, build(content, popup = true, alertOnce = visible))
         handler.removeCallbacks(settle)
         handler.postDelayed(settle, HEADS_UP_MS)
     }
@@ -161,20 +161,27 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         // A silent update would take a visible heads-up off the screen.
         if (dismissed || content == posted || SystemClock.elapsedRealtime() < headsUpUntil) return
         posted = content
-        manager.notify(ID, build(content, alertOnce = true, silent = true))
+        manager.notify(ID, build(content, popup = false, alertOnce = true))
     }
 
-    private fun build(content: Content, alertOnce: Boolean, silent: Boolean): Notification {
+    /** The popup shows a large picture. The quiet version is built for the capsule, which shows the small icon in color. */
+    private fun build(content: Content, popup: Boolean, alertOnce: Boolean): Notification {
+        val buds = squareIcon(content.model?.budsRes ?: R.drawable.airpods)
+        val picture = when {
+            content.changedMode -> squareIcon(modeIcon(content.mode))
+            popup -> buds
+            else -> ring(content.lowest)
+        }
         val mode = context.getString(modeLabel(content.mode))
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            // In color this is also the picture in the capsule. Systems that tint it show the silhouette.
-            .setSmallIcon(IconCompat.createWithBitmap(squareIcon(content.model?.budsRes ?: R.drawable.airpods)))
-            .setLargeIcon(if (content.changedMode) squareIcon(modeIcon(content.mode)) else ring(content.lowest))
+            // The popup would repeat the small icon in its corner, so it is empty there.
+            .setSmallIcon(IconCompat.createWithBitmap(if (popup) createBitmap(ICON_PX, ICON_PX) else buds))
+            .setLargeIcon(picture)
             .setContentTitle(if (content.changedMode) mode else content.name)
             .setContentText(batteryText(content))
             .setShortCriticalText("${content.lowest}%")
             .setOnlyAlertOnce(alertOnce)
-            .setSilent(silent)
+            .setSilent(!popup)
             .setOngoing(true)
             .setShowWhen(false)
             .setRequestPromotedOngoing(true)
@@ -186,6 +193,15 @@ class LiveUpdateNotification(private val context: Context, private val island: D
             .addExtras(Bundle().apply { putInt("android.ongoingActivityNoti.style", 1) })
         // The heads-up already names the mode, a button with the same text would only repeat it.
         if (!content.changedMode) builder.addAction(modeIcon(content.mode), mode, broadcast(ACTION_CYCLE_MODE, 2))
+        if (popup) {
+            builder.setStyle(
+                NotificationCompat.ProgressStyle()
+                    .addProgressSegment(NotificationCompat.ProgressStyle.Segment(100).setColor(DynamicIsland.color(content.lowest)))
+                    .setProgress(content.lowest)
+                    // Without this ColorOS puts an arrow on the bar.
+                    .setProgressTrackerIcon(IconCompat.createWithBitmap(createBitmap(1, 1)))
+            )
+        }
         return builder.build()
     }
 
@@ -233,6 +249,7 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         manager.notify(
             id, NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.airpods_live_update_icon)
+                .setLargeIcon(ring(level))
                 .setContentTitle(context.getString(text, level))
                 .setContentText(context.getString(R.string.live_update_low_body))
                 .setContentIntent(openApp())
@@ -244,20 +261,18 @@ class LiveUpdateNotification(private val context: Context, private val island: D
     }
 
     private fun levels(content: Content) = listOf(
-        Triple(BatteryComponent.LEFT, R.string.left, content.model?.leftBudsRes),
-        Triple(BatteryComponent.RIGHT, R.string.right, content.model?.rightBudsRes),
-        Triple(BatteryComponent.CASE, R.string.live_update_case, content.model?.caseRes)
-    ).mapNotNull { (component, label, image) ->
+        Triple(BatteryComponent.LEFT, R.string.left to R.string.live_update_left, content.model?.leftBudsRes),
+        Triple(BatteryComponent.RIGHT, R.string.right to R.string.live_update_right, content.model?.rightBudsRes),
+        Triple(BatteryComponent.CASE, R.string.live_update_case to R.string.live_update_case, content.model?.caseRes)
+    ).mapNotNull { (component, labels, image) ->
         val part = content.battery.firstOrNull { it.component == component } ?: return@mapNotNull null
         val charging = part.status == BatteryStatus.CHARGING || part.status == BatteryStatus.OPTIMIZED_CHARGING
-        DynamicIsland.Level(context.getString(label), image ?: R.drawable.airpods, part.level, charging)
+        DynamicIsland.Level(context.getString(labels.first), context.getString(labels.second), image ?: R.drawable.airpods, part.level, charging)
     }
 
-    /** The case gets its own line, all three do not fit on one. */
-    private fun batteryText(content: Content): String {
-        val texts = levels(content).map { "${it.label} ${it.percent}%" + if (it.charging) DynamicIsland.CHARGING else "" }
-        val hasCase = content.battery.any { it.component == BatteryComponent.CASE }
-        return if (hasCase) texts.dropLast(1).joinToString("   ") + "\n" + texts.last() else texts.joinToString("   ")
+    /** Short labels, so that all three fit on one line. */
+    private fun batteryText(content: Content) = levels(content).joinToString("   ") {
+        "${it.shortLabel} ${it.percent}%" + if (it.charging) DynamicIsland.CHARGING else ""
     }
 
     private val Battery.isKnown get() = status != BatteryStatus.DISCONNECTED && status != BatteryStatus.UNKNOWN

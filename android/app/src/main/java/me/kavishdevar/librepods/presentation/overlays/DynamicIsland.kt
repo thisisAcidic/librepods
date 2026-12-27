@@ -34,10 +34,11 @@ import me.kavishdevar.librepods.R
 /** A black pill that grows out of the camera, shows what happened to the AirPods and shrinks back. A tap shows all batteries. */
 class DynamicIsland(
     private val context: Context,
+    private val isEnabled: () -> Boolean,
     private val onStatusIconsHidden: (Boolean) -> Unit,
     private val onOpen: () -> Unit
 ) {
-    data class Level(val label: String, val image: Int, val percent: Int, val charging: Boolean)
+    data class Level(val label: String, val shortLabel: String, val image: Int, val percent: Int, val charging: Boolean)
 
     /** [tinted] is set for icons, which are drawn in white, and not for pictures. */
     data class Content(
@@ -55,7 +56,7 @@ class DynamicIsland(
     private var onClosing: () -> Unit = {}
 
     /** Nothing can be drawn over the lock screen, and in landscape the camera is at the side. */
-    fun canShow() = Settings.canDrawOverlays(context) &&
+    fun canShow() = isEnabled() && Settings.canDrawOverlays(context) &&
         context.getSystemService(PowerManager::class.java).isInteractive &&
         !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
         context.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT

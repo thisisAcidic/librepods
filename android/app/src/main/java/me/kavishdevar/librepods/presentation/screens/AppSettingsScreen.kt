@@ -213,6 +213,14 @@ fun AppSettingsScreen(
                 )
 
                 StyledToggle(
+                    label = stringResource(R.string.show_dynamic_island),
+                    description = stringResource(R.string.show_dynamic_island_description),
+                    checked = state.showDynamicIsland,
+                    onCheckedChange = viewModel::setShowDynamicIsland,
+                    enabled = state.showLiveUpdate
+                )
+
+                StyledToggle(
                     label = stringResource(R.string.airpods_microphone),
                     description = stringResource(
                         if (ShellClient.isGranted()) R.string.airpods_microphone_description
