@@ -164,14 +164,14 @@ class MicrophoneInjector(
         runCatching { input.close() }
     }
 
-    private companion object {
-        const val TAG = "MicrophoneInjector"
-        const val SAMPLE_RATE = 48_000
-        const val CHUNK_BYTES = 960 // 10 ms
-        const val MAX_BACKLOG_BYTES = 14_400 // 150 ms
-        const val STALL_MS = 150L
-        const val PCM_POLL_MS = 3L
-        const val IDLE_POLL_MS = 20L
+    companion object {
+        private const val TAG = "MicrophoneInjector"
+        private const val SAMPLE_RATE = 48_000
+        private const val CHUNK_BYTES = 960 // 10 ms
+        private const val MAX_BACKLOG_BYTES = 14_400 // 150 ms
+        private const val STALL_MS = 150L
+        private const val PCM_POLL_MS = 3L
+        private const val IDLE_POLL_MS = 20L
         val SOURCES = intArrayOf(AudioSource.DEFAULT, AudioSource.MIC, AudioSource.CAMCORDER, AudioSource.VOICE_COMMUNICATION)
     }
 }

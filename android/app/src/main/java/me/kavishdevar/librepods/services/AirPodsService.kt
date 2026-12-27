@@ -47,6 +47,7 @@ import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.graphics.Color
 import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Binder
@@ -105,6 +106,7 @@ import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.services.notifications.LiveUpdateNotification
 import me.kavishdevar.librepods.audio.MicrophoneRelay
 import me.kavishdevar.librepods.health.HeartRateMonitor
+import me.kavishdevar.librepods.shell.MicrophoneInjector
 import me.kavishdevar.librepods.shell.ShellClient
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.presentation.overlays.PopupWindow
@@ -598,6 +600,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             )
         }
         val audioManager = this@AirPodsService.getSystemService(AUDIO_SERVICE) as AudioManager
+        audioManager.registerAudioRecordingCallback(recordingCallback, switchHandler)
         MediaController.initialize(
             audioManager, this@AirPodsService.getSharedPreferences(
                 "settings", MODE_PRIVATE
@@ -2100,7 +2103,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        if (BluetoothConnectionManager.aacpSocket == null) {
+        if (connected && BluetoothConnectionManager.aacpSocket == null) {
             return
         }
         if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
@@ -2627,11 +2630,13 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
 
+        // Without AirPods nearby every playback would stop for seconds while the connection attempt runs.
         val fastSwitch = fastSwitchEnabled && shellClient.service != null
+                && (manualTakeOverAfterReversed || bleManager.getMostRecentStatus() != null)
         val shouldTakeOverPState = fastSwitch || when (takingOverFor) {
             "music" -> config.takeoverWhenMediaStart
             "call" -> config.takeoverWhenRingingCall
-            else -> false
+            else -> false // "recording" is only taken over with fast switching
         }
 
         if (!shouldTakeOverPState) {
@@ -2658,7 +2663,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             Log.d(TAG, "Pausing music so that it doesn't play through speakers")
             MediaController.pausedWhileTakingOver = true
             MediaController.sendPause(true)
-        } else {
+        } else if (takingOverFor == "call") {
             handleIncomingCallOnceConnected = true
         }
 
@@ -3050,6 +3055,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private val switchHandler = Handler(Looper.getMainLooper())
     private val releaseRunnable = Runnable { releaseForOtherDevices() }
     private var musicWasActive = false
+    private var recordingWasActive = false
     private var bothCharging: Boolean? = null
 
     /** Gives the AirPods free a moment after playback stops, so that another device can pick them up. */
@@ -3058,6 +3064,22 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         musicWasActive = active
         switchHandler.removeCallbacks(releaseRunnable)
         if (!active) switchHandler.postDelayed(releaseRunnable, RELEASE_DELAY_MS)
+    }
+
+    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            val active = configs.any { it.clientAudioSource in MicrophoneInjector.SOURCES }
+            if (active == recordingWasActive) return
+            recordingWasActive = active
+            switchHandler.removeCallbacks(releaseRunnable)
+            if (!active) {
+                switchHandler.postDelayed(releaseRunnable, RELEASE_DELAY_MS)
+            } else if (sharedPreferences.getBoolean("airpods_microphone", true)
+                && BluetoothConnectionManager.aacpSocket?.isConnected != true
+            ) {
+                takeOver("recording")
+            }
+        }
     }
 
     private fun releaseForOtherDevices() {
@@ -3247,6 +3269,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         sharedPreferences.unregisterOnSharedPreferenceChangeListener(this)
 
         microphoneRelay.setTarget(null)
+        getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(recordingCallback)
         switchHandler.removeCallbacks(releaseRunnable)
         shellClient.close()
         liveUpdate.cancel()
