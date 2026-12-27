@@ -1,0 +1,61 @@
+package me.kavishdevar.librepods.shell
+
+import android.annotation.SuppressLint
+import android.app.Application
+import android.content.AttributionSource
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import androidx.annotation.Keep
+import kotlin.system.exitProcess
+
+/** Runs in its own process with shell rights, started by Shizuku. */
+@Keep
+@SuppressLint("PrivateApi")
+class ShellService @Keep constructor(context: Context) : IShellService.Stub() {
+    private val shell = shellContext(context)
+    private val audioSwitch by lazy { AudioSwitch(shell) }
+    private var microphone: MicrophoneInjector? = null
+
+    override fun destroy() {
+        stopMicrophone()
+        exitProcess(0)
+    }
+
+    @Synchronized
+    override fun startMicrophone(pcm: ParcelFileDescriptor, listener: IRecordingListener) {
+        microphone?.close()
+        microphone = MicrophoneInjector(shell, pcm, listener)
+    }
+
+    @Synchronized
+    override fun stopMicrophone() {
+        microphone?.close()
+        microphone = null
+    }
+
+    override fun setAudioConnected(address: String, connected: Boolean) =
+        audioSwitch.setConnected(address, connected)
+
+    /** The audio server only accepts callers whose package belongs to their uid, so everything has to come from com.android.shell. */
+    private fun shellContext(context: Context): Context {
+        val shell = object : ContextWrapper(context.createPackageContext(SHELL_PACKAGE, 0)) {
+            override fun getOpPackageName() = SHELL_PACKAGE
+            override fun getApplicationContext() = this
+            override fun getAttributionSource() =
+                AttributionSource.Builder(Process.myUid()).setPackageName(SHELL_PACKAGE).build()
+        }
+        val application = Application()
+        ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
+            .apply { isAccessible = true }.invoke(application, shell)
+        val activityThread = Class.forName("android.app.ActivityThread")
+        activityThread.getDeclaredField("mInitialApplication").apply { isAccessible = true }
+            .set(activityThread.getMethod("currentActivityThread").invoke(null), application)
+        return shell
+    }
+
+    private companion object {
+        const val SHELL_PACKAGE = "com.android.shell"
+    }
+}

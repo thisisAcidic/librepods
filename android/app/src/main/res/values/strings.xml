@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_name" translatable="false">LibrePods</string>
+    <string name="app_name" translatable="false">LibrePods Fork</string>
     <string name="app_description">Liberate your AirPods from Apple\'s ecosystem.</string>
     <string name="app_widget_description">See your AirPods battery status right from your home screen!</string>
     <string name="accessibility">Accessibility</string>
@@ -289,4 +289,19 @@
     <string name="eq_low">Low</string>
     <string name="eq_mid">Mid</string>
     <string name="eq_high">High</string>
+    <string name="show_live_update">Native popup</string>
+    <string name="show_live_update_description">Show battery and listening mode as a live notification. It pops up when the AirPods connect, when you change the mode on the AirPods, and once when a battery is low.</string>
+    <string name="airpods_microphone">AirPods microphone for all apps</string>
+    <string name="airpods_microphone_description">Voice messages and calls in apps use the high quality microphone of your AirPods.</string>
+    <string name="airpods_microphone_needs_shizuku">Needs Shizuku. Start Shizuku, then open LibrePods and allow access.</string>
+    <string name="fast_switch">Fast switching</string>
+    <string name="fast_switch_description">Takes the AirPods when something plays on this phone and releases them 10 seconds after it stops, so other devices can connect.</string>
+    <string name="live_update_channel_name">AirPods live notification</string>
+    <string name="live_update_channel_description">Battery and listening mode while the AirPods are connected</string>
+    <string name="live_update_low_buds">AirPods battery at %1$d%%</string>
+    <string name="live_update_low_case">Case battery at %1$d%%</string>
+    <string name="live_update_low_body">Charge soon</string>
+    <string name="live_update_left">L</string>
+    <string name="live_update_right">R</string>
+    <string name="live_update_case">Case</string>
 </resources>

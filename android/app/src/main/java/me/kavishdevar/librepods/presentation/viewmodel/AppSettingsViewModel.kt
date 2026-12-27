@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.kavishdevar.librepods.shell.ShellClient
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.billing.BillingManager
 import me.kavishdevar.librepods.data.XposedRemotePrefProvider
@@ -34,8 +35,11 @@ data class AppSettingsUiState(
     val vendorIdHook: Boolean = false,
     val isPremium: Boolean = false,
     val connectionSuccessful: Boolean = false,
-    val showBottomSheetPopup: Boolean = true,
-    val showIslandPopup: Boolean = true,
+    val showBottomSheetPopup: Boolean = false,
+    val showIslandPopup: Boolean = false,
+    val showLiveUpdate: Boolean = true,
+    val airPodsMicrophone: Boolean = true,
+    val fastSwitch: Boolean = true,
     val timeUntilFOSSPremiumExpiry: Long = 0L,
     val m3eEnabled: Boolean = false
 )
@@ -150,8 +154,11 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
                 cameraPackageValue = sharedPreferences.getString("custom_camera_package", "") ?: "",
                 vendorIdHook = xposedRemotePref.getBoolean("vendor_id_hook", false),
                 connectionSuccessful = sharedPreferences.getBoolean("connection_successful", false),
-                showBottomSheetPopup = sharedPreferences.getBoolean("show_bottom_sheet_popup", true),
-                showIslandPopup = sharedPreferences.getBoolean("show_island_popup", true),
+                showBottomSheetPopup = sharedPreferences.getBoolean("show_bottom_sheet_popup", false),
+                showIslandPopup = sharedPreferences.getBoolean("show_island_popup", false),
+                showLiveUpdate = sharedPreferences.getBoolean("show_live_update_notification", true),
+                airPodsMicrophone = sharedPreferences.getBoolean("airpods_microphone", true),
+                fastSwitch = sharedPreferences.getBoolean("fast_switch", true),
                 m3eEnabled = sharedPreferences.getBoolean("m3e_enabled", true)
             )
         }
@@ -251,6 +258,23 @@ class AppSettingsViewModel(application: Application) : AndroidViewModel(applicat
     fun setShowIslandPopup(enabled: Boolean) {
         sharedPreferences.edit { putBoolean("show_island_popup", enabled) }
         _uiState.update { it.copy(showIslandPopup = enabled) }
+    }
+
+    fun setShowLiveUpdate(enabled: Boolean) {
+        sharedPreferences.edit { putBoolean("show_live_update_notification", enabled) }
+        _uiState.update { it.copy(showLiveUpdate = enabled) }
+    }
+
+    fun setAirPodsMicrophone(enabled: Boolean) {
+        sharedPreferences.edit { putBoolean("airpods_microphone", enabled) }
+        _uiState.update { it.copy(airPodsMicrophone = enabled) }
+        if (enabled && ShellClient.isRunning() && !ShellClient.isGranted()) ShellClient.requestPermission()
+    }
+
+    fun setFastSwitch(enabled: Boolean) {
+        sharedPreferences.edit { putBoolean("fast_switch", enabled) }
+        _uiState.update { it.copy(fastSwitch = enabled) }
+        if (enabled && ShellClient.isRunning() && !ShellClient.isGranted()) ShellClient.requestPermission()
     }
 
     fun setm3eEnabled(enabled: Boolean) {

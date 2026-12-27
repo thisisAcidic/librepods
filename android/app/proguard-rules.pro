@@ -21,3 +21,6 @@
 #-renamesourcefileattribute SourceFile
 
 -keep class me.kavishdevar.librepods.utils.KotlinModule { *; }
+
+# Created by Shizuku through reflection
+-keep class me.kavishdevar.librepods.shell.ShellService { *; }

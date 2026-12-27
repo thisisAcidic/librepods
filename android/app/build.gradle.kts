@@ -48,7 +48,8 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "me.kavishdevar.librepods"
+        // Own id, so this build installs next to the official app instead of replacing it.
+        applicationId = "me.kavishdevar.librepods.fork"
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
@@ -102,6 +103,7 @@ android {
         compose = true
         viewBinding = true
         buildConfig = true
+        aidl = true
     }
     androidResources {
         generateLocaleConfig = true
@@ -118,7 +120,7 @@ android {
         }
     }
 
-    ndkVersion = "30.0.14904198"
+    ndkVersion = props["NDK_VERSION"]?.toString() ?: "30.0.14904198"
 
     flavorDimensions += "env"
 }
@@ -159,6 +161,9 @@ dependencies {
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.navigationevent)
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    testImplementation("junit:junit:4.13.2")
 }
 
 aboutLibraries {
