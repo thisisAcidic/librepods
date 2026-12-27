@@ -31,6 +31,10 @@ class LiveUpdateGraphics(private val context: Context) {
         drawImage(this, image, SIZE * 0.62f, 255)
     }
 
+    fun picture(image: Int) = bitmap { drawImage(this, image, SIZE.toFloat(), 255) }
+
+    fun emptyRing(percent: Int) = bitmap { drawRing(this, percent) }
+
     private fun bitmap(draw: Canvas.() -> Unit): Bitmap = createBitmap(SIZE, SIZE).applyCanvas(draw)
 
     private fun drawDisc(canvas: Canvas) {
