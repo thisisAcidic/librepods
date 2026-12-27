@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.AttributionSource
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Binder
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import androidx.annotation.Keep
@@ -26,7 +27,13 @@ class ShellService @Keep constructor(context: Context) : IShellService.Stub() {
     @Synchronized
     override fun startMicrophone(pcm: ParcelFileDescriptor, listener: IRecordingListener) {
         microphone?.close()
-        microphone = MicrophoneInjector(shell, pcm, listener)
+        // AudioPolicy checks the permissions of the binder caller, which would be the app instead of the shell.
+        val caller = Binder.clearCallingIdentity()
+        try {
+            microphone = MicrophoneInjector(shell, pcm, listener)
+        } finally {
+            Binder.restoreCallingIdentity(caller)
+        }
     }
 
     @Synchronized

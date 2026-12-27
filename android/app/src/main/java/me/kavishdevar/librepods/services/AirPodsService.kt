@@ -1672,9 +1672,11 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private fun onShellChanged() {
         val shell = shellClient.service
         if (shell != null && localMac.isEmpty()) {
-            localMac = shell.bluetoothAddress
-            config.selfMacAddress = localMac
-            sharedPreferences.edit { putString("self_mac_address", localMac) }
+            CoroutineScope(Dispatchers.IO).launch {
+                localMac = runCatching { shell.bluetoothAddress }.getOrDefault("")
+                config.selfMacAddress = localMac
+                sharedPreferences.edit { putString("self_mac_address", localMac) }
+            }
         }
         updateMicrophone()
     }

@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -23,13 +24,18 @@ class AirPodsMicrophone(output: ParcelFileDescriptor) : AutoCloseable {
         start()
     }
     private var closed = false
+    private var frameCount = 0
+    private var firstFrameAt = 0L
 
     /** Must be called in arrival order: neighbouring frames overlap. */
     @Synchronized
     fun onPacket(packet: ByteArray) {
         if (closed) return
         try {
-            frames(packet).forEach(::decode)
+            val frames = frames(packet)
+            if (frameCount == 0) firstFrameAt = SystemClock.elapsedRealtime()
+            frameCount += frames.size
+            frames.forEach(::decode)
         } catch (e: Exception) {
             Log.e(TAG, "decoding failed", e)
         }
@@ -60,6 +66,7 @@ class AirPodsMicrophone(output: ParcelFileDescriptor) : AutoCloseable {
     override fun close() {
         if (closed) return
         closed = true
+        Log.d(TAG, "$frameCount frames in ${SystemClock.elapsedRealtime() - firstFrameAt} ms")
         codec.release()
         runCatching { output.close() }
     }

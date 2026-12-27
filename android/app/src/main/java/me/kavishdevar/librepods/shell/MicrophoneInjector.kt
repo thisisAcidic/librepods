@@ -57,7 +57,13 @@ class MicrophoneInjector(
         policy = builderClass.getMethod("build").invoke(builder)!!
         val result = AudioManager::class.java.getMethod("registerAudioPolicy", policyClass).invoke(audioManager, policy)
         check(result == 0) { "registerAudioPolicy failed: $result" }
-        track = policyClass.getMethod("createAudioTrackSource", mixClass).invoke(policy, mix) as AudioTrack
+        val source = policyClass.getMethod("createAudioTrackSource", mixClass).invoke(policy, mix) as AudioTrack?
+        if (source == null) {
+            // A policy without a source would feed silence to every app.
+            unregisterPolicy()
+            error("no audio source for the microphone mix")
+        }
+        track = source
         track.play()
         audioManager.registerAudioRecordingCallback(recordingCallback, Handler(callbackThread.looper))
         recordingCallback.onRecordingConfigChanged(audioManager.activeRecordingConfigurations)
@@ -144,12 +150,16 @@ class MicrophoneInjector(
     private fun format(channel: Int) = AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(channel).build()
 
+    private fun unregisterPolicy() {
+        AudioManager::class.java.getMethod("unregisterAudioPolicy", policyClass).invoke(audioManager, policy)
+    }
+
     @Synchronized
     override fun close() {
         if (!running) return
         running = false
         audioManager.unregisterAudioRecordingCallback(recordingCallback)
-        AudioManager::class.java.getMethod("unregisterAudioPolicy", policyClass).invoke(audioManager, policy)
+        unregisterPolicy()
         callbackThread.quitSafely()
         runCatching { input.close() }
     }
