@@ -39,7 +39,7 @@ class DynamicIsland(
     private val onOpen: () -> Unit
 ) {
     data class Level(
-        val component: Int, val label: String, val shortLabel: String, val image: Int, val percent: Int, val charging: Boolean
+        val component: Int, val label: String, val image: Int, val percent: Int, val charging: Boolean
     )
 
     /** [tinted] is set for icons, which are drawn in white, and not for pictures. */

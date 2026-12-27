@@ -283,7 +283,6 @@
     <string name="live_update_low_case">Case-Akku bei %1$d %%</string>
     <string name="live_update_low_title">Akku fast leer</string>
     <string name="live_update_low_body">Bald aufladen</string>
-    <string name="live_update_left">L</string>
-    <string name="live_update_right">R</string>
+    <string name="live_update_mode">Modus</string>
     <string name="live_update_case">Case</string>
 </resources>

@@ -11,9 +11,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.View
-import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.IconCompat
 import me.kavishdevar.librepods.MainActivity
 import me.kavishdevar.librepods.R
@@ -47,7 +46,7 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         } ?: R.drawable.airpods
     }
 
-    private enum class Event { CONNECTED, MODE, LOW }
+    private enum class Event { CONNECTED, MODE, LOW, LOW_CASE }
 
     private val graphics = LiveUpdateGraphics(context)
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -58,9 +57,9 @@ class LiveUpdateNotification(private val context: Context, private val island: D
     private var dismissed = false
     private var islandOpen = false
     private var popupUntil = 0L
-    private var popupEvent = Event.CONNECTED
-    // The AirPods report a moment after the battery whether they are worn.
-    private val announce = Runnable { popup(Event.CONNECTED) }
+    // The popup starts with the case and fades to what is worn, which the AirPods only report after a moment.
+    private val showWorn = Runnable { popup(Event.CONNECTED) }
+    private val settle = Runnable { post() }
 
     init {
         manager.createNotificationChannel(
@@ -86,16 +85,19 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         latest = Content(name, model, battery.filter { it.isKnown }, worn, mode)
         if (policy.onConnected()) {
             dismissed = false
-            handler.postDelayed(announce, ANNOUNCE_DELAY_MS)
+            popup(Event.CONNECTED, showCase = true)
+            handler.postDelayed(showWorn, SHOW_WORN_DELAY_MS)
+        } else {
+            post()
         }
-        post()
         if (policy.onBudsBattery(battery)) popup(Event.LOW)
         checkCase(battery)
     }
 
     @Synchronized
     fun checkCase(battery: List<Battery>) {
-        if (policy.onCaseBattery(battery)) warnCase(battery.first { it.component == BatteryComponent.CASE }.level)
+        if (!policy.onCaseBattery(battery)) return
+        if (latest != null) popup(Event.LOW_CASE) else warnCase(battery.first { it.component == BatteryComponent.CASE }.level)
     }
 
     /** [worn] holds the [BatteryComponent]s that are in an ear. */
@@ -104,15 +106,13 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         this.worn = worn
         latest = latest?.copy(worn = worn) ?: return
         post()
-        if (SystemClock.elapsedRealtime() < popupUntil && popupEvent == Event.CONNECTED) popup(Event.CONNECTED)
     }
 
     @Synchronized
     fun onListeningMode(mode: Int) {
         val changedOnAirPods = policy.onListeningMode(mode)
         latest = latest?.copy(mode = mode) ?: return
-        post()
-        if (changedOnAirPods) popup(Event.MODE)
+        if (changedOnAirPods) popup(Event.MODE) else post()
     }
 
     @Synchronized
@@ -129,87 +129,78 @@ class LiveUpdateNotification(private val context: Context, private val island: D
 
     @Synchronized
     fun cancel() {
-        handler.removeCallbacks(announce)
+        handler.removeCallbacks(showWorn)
+        handler.removeCallbacks(settle)
         latest = null
         posted = null
         worn = emptySet()
         dismissed = false
         popupUntil = 0L
         manager.cancel(ID)
-        manager.cancel(ID_POPUP)
         island.close()
     }
 
+    /** ColorOS lets this grow out of the camera and shrink back into the capsule. */
     @Synchronized
-    private fun popup(event: Event) {
+    private fun popup(event: Event, showCase: Boolean = false) {
         val content = latest ?: return
         if (dismissed) return
         if (island.canShow()) {
-            showIsland(event, content)
+            if (!showCase) showIsland(event, content)
             return
         }
         // A second event while one is still on screen only replaces its content.
         val visible = SystemClock.elapsedRealtime() < popupUntil
-        popupUntil = SystemClock.elapsedRealtime() + POPUP_MS
-        popupEvent = event
-        val views = if (event == Event.MODE) modeViews(content) else batteryViews(content)
-        val title = when (event) {
-            Event.CONNECTED -> R.string.island_connected_text
-            Event.MODE -> R.string.listening_mode
-            Event.LOW -> R.string.live_update_low_title
-        }
-        manager.notify(
-            ID_POPUP, NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.airpods_live_update_icon)
-                // Read out by screen readers and shown on watches.
-                .setContentTitle(if (event == Event.MODE) context.getString(modeLabel(content.mode)) else content.name)
-                .setContentText(batteryText(content))
-                .setSubText(context.getString(title))
-                .setCustomContentView(views)
-                .setCustomHeadsUpContentView(views)
-                .setCustomBigContentView(views)
-                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-                .setOnlyAlertOnce(visible)
-                .setTimeoutAfter(POPUP_MS)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(openApp())
-                .build()
-        )
-    }
-
-    /** The AirPods in use or the case, turning, and a ring for every battery. */
-    private fun batteryViews(content: Content) = RemoteViews(context.packageName, R.layout.live_popup).apply {
-        // The animations show AirPods Pro and there is none for a single one.
-        val animated = content.model?.displayName == "AirPods Pro" && content.worn.size != 1
-        addView(
-            R.id.live_picture, when {
-                !animated -> RemoteViews(context.packageName, R.layout.live_popup_image).apply { setImageViewResource(R.id.live_image, content.picture) }
-                content.bothWorn -> RemoteViews(context.packageName, R.layout.live_popup_buds)
-                else -> RemoteViews(context.packageName, R.layout.live_popup_case)
-            }
-        )
-        val columns = listOf(
-            Triple(BatteryComponent.LEFT, R.id.live_left, R.id.live_left_ring to R.id.live_left_level),
-            Triple(BatteryComponent.RIGHT, R.id.live_right, R.id.live_right_ring to R.id.live_right_level),
-            Triple(BatteryComponent.CASE, R.id.live_case, R.id.live_case_ring to R.id.live_case_level)
-        )
+        if (!visible) popupUntil = SystemClock.elapsedRealtime() + POPUP_MS
+        posted = null
         val levels = levels(content)
-        columns.forEach { (component, column, views) ->
-            val level = levels.firstOrNull { it.component == component }
-            setViewVisibility(column, if (level == null) View.GONE else View.VISIBLE)
-            if (level == null) return@forEach
-            val unused = component != BatteryComponent.CASE && content.worn.isNotEmpty() && component !in content.worn
-            setImageViewBitmap(views.first, graphics.ring(level.percent, level.image, dimmed = unused))
-            setTextViewText(views.second, "${level.percent}%" + if (level.charging) DynamicIsland.CHARGING else "")
+        val case = levels.firstOrNull { it.component == BatteryComponent.CASE }
+        val picture = when {
+            event == Event.MODE -> graphics.icon(modeIcon(content.mode))
+            event == Event.LOW -> levels.filter { it != case }.minBy { it.percent }.let { graphics.ring(it.percent, it.image) }
+            event == Event.LOW_CASE && case != null -> graphics.ring(case.percent, case.image)
+            showCase -> graphics.icon(content.model?.caseRes ?: R.drawable.airpods)
+            else -> graphics.ring(content.lowest, content.picture)
         }
+        val title = when (event) {
+            Event.CONNECTED -> content.name
+            Event.MODE -> context.getString(modeLabel(content.mode))
+            Event.LOW, Event.LOW_CASE -> context.getString(R.string.live_update_low_title)
+        }
+        val builder = builder(content)
+            // It would be repeated in the corner of the popup.
+            .setSmallIcon(IconCompat.createWithBitmap(createBitmap(1, 1)))
+            .setLargeIcon(picture)
+            .setContentTitle(title)
+            .setContentText(if (event == Event.CONNECTED) context.getString(R.string.island_connected_text) else content.name)
+            .setOnlyAlertOnce(visible)
+        levels.forEach { builder.addAction(batteryField(content, it)) }
+        manager.notify(ID, builder.build())
+        handler.removeCallbacks(settle)
+        handler.postDelayed(settle, popupUntil - SystemClock.elapsedRealtime())
     }
 
-    private fun modeViews(content: Content) = RemoteViews(context.packageName, R.layout.live_popup_mode).apply {
-        setImageViewBitmap(R.id.live_mode_icon, graphics.icon(modeIcon(content.mode)))
-        setTextViewText(R.id.live_mode_name, context.getString(modeLabel(content.mode)))
-        setTextViewText(R.id.live_mode_device, content.name)
-        setImageViewBitmap(R.id.live_mode_ring, graphics.ringWithNumber(content.lowest))
+    /** Buttons are the only place for more than one picture, so every battery is one. */
+    private fun batteryField(content: Content, level: DynamicIsland.Level): NotificationCompat.Action {
+        val unused = level.component != BatteryComponent.CASE && content.worn.isNotEmpty() && level.component !in content.worn
+        return NotificationCompat.Action.Builder(
+            IconCompat.createWithBitmap(graphics.ring(level.percent, level.image, dimmed = unused)),
+            "${level.percent}%" + if (level.charging) DynamicIsland.CHARGING else "",
+            openApp()
+        ).build()
     }
+
+    private fun builder(content: Content) = NotificationCompat.Builder(context, CHANNEL_ID)
+        .setShortCriticalText("${content.lowest}%")
+        .setOngoing(true)
+        .setShowWhen(false)
+        .setRequestPromotedOngoing(true)
+        .setCategory(Notification.CATEGORY_STATUS)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setContentIntent(openApp())
+        .setDeleteIntent(broadcast(ACTION_DISMISSED, 1))
+        // Samsung shows its Now Bar chip only with this extra.
+        .addExtras(Bundle().apply { putInt("android.ongoingActivityNoti.style", 1) })
 
     /** The system's capsule sits at the same place, so it goes away until the island has shrunk back into it. */
     private fun showIsland(event: Event, content: Content) {
@@ -221,7 +212,7 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         val island = when (event) {
             Event.CONNECTED -> DynamicIsland.Content(content.picture, false, context.getString(R.string.island_connected_text), content.name, content.lowest, levels)
             Event.MODE -> DynamicIsland.Content(modeIcon(content.mode), true, content.name, mode, content.lowest, levels)
-            Event.LOW -> DynamicIsland.Content(content.picture, false, content.name, context.getString(R.string.live_update_low_title), content.lowest, levels)
+            Event.LOW, Event.LOW_CASE -> DynamicIsland.Content(content.picture, false, content.name, context.getString(R.string.live_update_low_title), content.lowest, levels)
         }
         this.island.show(island) {
             synchronized(this) {
@@ -235,32 +226,26 @@ class LiveUpdateNotification(private val context: Context, private val island: D
     @Synchronized
     private fun post() {
         val content = latest ?: return
-        if (dismissed || content == posted || islandOpen) return
+        // A silent update would take a visible popup off the screen.
+        if (dismissed || content == posted || islandOpen || SystemClock.elapsedRealtime() < popupUntil) return
         posted = content
-        manager.notify(
-            ID, NotificationCompat.Builder(context, CHANNEL_ID)
-                // In color this is the picture in the capsule. Systems that tint it show the silhouette.
-                .setSmallIcon(IconCompat.createWithBitmap(graphics.capsule(content.lowest, content.picture)))
-                .setLargeIcon(graphics.ringWithNumber(content.lowest))
-                .setContentTitle(content.name)
-                .setContentText(batteryText(content))
-                .setShortCriticalText("${content.lowest}%")
-                .setSilent(true)
-                .setOngoing(true)
-                .setShowWhen(false)
-                .setRequestPromotedOngoing(true)
-                .setCategory(Notification.CATEGORY_STATUS)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(openApp())
-                .setDeleteIntent(broadcast(ACTION_DISMISSED, 1))
-                // Samsung shows its Now Bar chip only with this extra.
-                .addExtras(Bundle().apply { putInt("android.ongoingActivityNoti.style", 1) })
-                .addAction(modeIcon(content.mode), context.getString(modeLabel(content.mode)), broadcast(ACTION_CYCLE_MODE, 2))
-                .build()
-        )
+        val levels = levels(content)
+        val case = levels.firstOrNull { it.component == BatteryComponent.CASE }
+        val mode = context.getString(modeLabel(content.mode))
+        val builder = builder(content)
+            // In color this is the picture in the capsule. Systems that tint it show the silhouette.
+            .setSmallIcon(IconCompat.createWithBitmap(graphics.capsule(content.lowest, content.picture)))
+            .setLargeIcon(graphics.ring(content.lowest, content.picture))
+            .setContentTitle(content.name)
+            .setContentText(if (case == null) mode else "$mode · ${case.label} ${case.percent}%")
+            .setSilent(true)
+        // Three buttons fit, and one has to stay for the mode.
+        levels.filter { it != case }.forEach { builder.addAction(batteryField(content, it)) }
+        builder.addAction(modeIcon(content.mode), context.getString(R.string.live_update_mode), broadcast(ACTION_CYCLE_MODE, 2))
+        manager.notify(ID, builder.build())
     }
 
-    /** Also comes while the AirPods are not connected, so there may be nothing else to show. */
+    /** The case also reports its battery while the AirPods are not connected. */
     private fun warnCase(level: Int) {
         manager.notify(
             ID_LOW_CASE, NotificationCompat.Builder(context, CHANNEL_ID)
@@ -276,20 +261,15 @@ class LiveUpdateNotification(private val context: Context, private val island: D
     }
 
     private fun levels(content: Content) = listOf(
-        Triple(BatteryComponent.LEFT, R.string.left to R.string.live_update_left, content.model?.leftBudsRes),
-        Triple(BatteryComponent.RIGHT, R.string.right to R.string.live_update_right, content.model?.rightBudsRes),
-        Triple(BatteryComponent.CASE, R.string.live_update_case to R.string.live_update_case, content.model?.caseRes)
-    ).mapNotNull { (component, labels, image) ->
+        Triple(BatteryComponent.LEFT, R.string.left, content.model?.leftBudsRes),
+        Triple(BatteryComponent.RIGHT, R.string.right, content.model?.rightBudsRes),
+        Triple(BatteryComponent.CASE, R.string.live_update_case, content.model?.caseRes)
+    ).mapNotNull { (component, label, image) ->
         val part = content.battery.firstOrNull { it.component == component } ?: return@mapNotNull null
         val charging = part.status == BatteryStatus.CHARGING || part.status == BatteryStatus.OPTIMIZED_CHARGING
         DynamicIsland.Level(
-            component, context.getString(labels.first), context.getString(labels.second), image ?: R.drawable.airpods, part.level, charging
+            component, context.getString(label), image ?: R.drawable.airpods, part.level, charging
         )
-    }
-
-    /** Short labels, so that all three fit on one line. */
-    private fun batteryText(content: Content) = levels(content).joinToString("   ") {
-        "${it.shortLabel} ${it.percent}%" + if (it.charging) DynamicIsland.CHARGING else ""
     }
 
     private val Battery.isKnown get() = status != BatteryStatus.DISCONNECTED && status != BatteryStatus.UNKNOWN
@@ -325,9 +305,10 @@ class LiveUpdateNotification(private val context: Context, private val island: D
         const val ACTION_CYCLE_MODE = "me.kavishdevar.librepods.SET_ANC_MODE"
         private const val CHANNEL_ID = "airpods_live_update"
         private const val ID = 4
-        private const val ID_POPUP = 5
         private const val ID_LOW_CASE = 7
-        private const val POPUP_MS = 5_000L
-        private const val ANNOUNCE_DELAY_MS = 1_000L
+
+        // ColorOS closes the popup after this time. The capsule then still needs its picture.
+        private const val POPUP_MS = 3_000L
+        private const val SHOW_WORN_DELAY_MS = 1_100L
     }
 }

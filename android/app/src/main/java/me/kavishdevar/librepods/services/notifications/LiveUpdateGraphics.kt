@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.applyCanvas
 import androidx.core.graphics.createBitmap
@@ -14,23 +13,11 @@ import me.kavishdevar.librepods.presentation.overlays.DynamicIsland
 
 /** Pictures for [LiveUpdateNotification]. Notifications have no view for rings, so they are drawn. */
 class LiveUpdateGraphics(private val context: Context) {
-    /** A battery ring around a picture. The dark disc keeps the white AirPods visible on light notifications. */
+    /** A battery ring around a picture. The dark disc keeps the white AirPods visible on light backgrounds. */
     fun ring(percent: Int, image: Int, dimmed: Boolean = false) = bitmap {
         drawDisc(this)
         drawRing(this, percent)
         drawImage(this, image, SIZE * 0.56f, if (dimmed) 90 else 255)
-    }
-
-    fun ringWithNumber(percent: Int) = bitmap {
-        drawDisc(this)
-        drawRing(this, percent)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = DynamicIsland.color(percent)
-            textAlign = Paint.Align.CENTER
-            textSize = SIZE * 0.34f
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        drawText("$percent", SIZE / 2f, SIZE / 2f + paint.textSize * 0.36f, paint)
     }
 
     fun icon(image: Int) = bitmap {
