@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
+import android.media.AudioManager
 import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
@@ -12,8 +13,10 @@ import java.util.concurrent.ConcurrentHashMap
 /** Connects and disconnects media and call audio, which normal apps may not do. */
 @SuppressLint("MissingPermission", "PrivateApi", "BlockedPrivateApi")
 class AudioSwitch(context: Context) {
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+
     @Volatile
-    private var latestRequest = 0
+    private var latestWanted = false
     private val proxies = ConcurrentHashMap<Int, BluetoothProfile>()
     private val adapter = run {
         // Registers the Bluetooth services in this process; throws when that has already happened.
@@ -37,20 +40,31 @@ class AudioSwitch(context: Context) {
         PROFILES.forEach { adapter.getProfileProxy(context, listener, it) }
     }
 
+    /** Keeps music off the speaker during [block]. Apps in the background may not change the volume themselves. */
+    fun <T> withMutedMusic(block: () -> T): T {
+        if (audioManager.isStreamMute(AudioManager.STREAM_MUSIC)) return block()
+        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        try {
+            return block()
+        } finally {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        }
+    }
+
     /** Returns once media audio has reached the wanted state, or false after [TIMEOUT_MS]. */
     fun setConnected(address: String, connected: Boolean): Boolean {
         val device = adapter.getRemoteDevice(address)
         val deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS
         while (proxies.size < PROFILES.size && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(POLL_MS)
-        val request = ++latestRequest
+        latestWanted = connected
         for (proxy in PROFILES.mapNotNull(proxies::get)) {
             proxy.javaClass.getMethod("setConnectionPolicy", BluetoothDevice::class.java, Int::class.java)
                 .invoke(proxy, device, if (connected) POLICY_ALLOWED else POLICY_FORBIDDEN)
             if (connected) proxy.javaClass.getMethod("connect", BluetoothDevice::class.java).invoke(proxy, device)
         }
         val wanted = if (connected) BluetoothProfile.STATE_CONNECTED else BluetoothProfile.STATE_DISCONNECTED
-        // A newer request makes waiting for this one pointless.
-        while (SystemClock.elapsedRealtime() < deadline && request == latestRequest) {
+        // Once the opposite is requested, waiting is pointless.
+        while (SystemClock.elapsedRealtime() < deadline && latestWanted == connected) {
             if (proxies[BluetoothProfile.A2DP]?.getConnectionState(device) == wanted) return true
             SystemClock.sleep(POLL_MS)
         }

@@ -42,8 +42,9 @@ class ShellService @Keep constructor(context: Context) : IShellService.Stub() {
         microphone = null
     }
 
-    override fun setAudioConnected(address: String, connected: Boolean) =
-        audioSwitch.setConnected(address, connected)
+    override fun setAudioConnected(address: String, connected: Boolean, muteMusic: Boolean) =
+        if (muteMusic) audioSwitch.withMutedMusic { audioSwitch.setConnected(address, connected) }
+        else audioSwitch.setConnected(address, connected)
 
     override fun getBluetoothAddress(): String =
         Runtime.getRuntime().exec(arrayOf("settings", "get", "secure", "bluetooth_address"))

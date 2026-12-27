@@ -56,6 +56,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
 import android.telecom.TelecomManager
@@ -142,6 +143,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private const val TAG = "AirPodsService"
 private const val RELEASE_DELAY_MS = 10_000L
+private const val SWITCH_SETTLE_MS = 8_000L
 
 object ServiceManager {
     private var service: AirPodsService? = null
@@ -2554,6 +2556,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 Log.d(TAG, "connected, but no AirPod is in ear, not taking over audio")
                 return
             }
+            if (takingOverFor == "music" && SystemClock.elapsedRealtime() - switchStartedAt < SWITCH_SETTLE_MS) {
+                Log.d(TAG, "players restart while the output changes, already taking over")
+                return
+            }
             if (aacpManager.getControlCommandStatus(AACPManager.Companion.ControlCommandIdentifiers.OWNS_CONNECTION)?.value[0]?.toInt() != 1 || (aacpManager.audioSource?.mac != localMac && aacpManager.audioSource?.type != AACPManager.Companion.AudioSourceType.NONE)) {
                 if (disconnectedBecauseReversed) {
                     if (manualTakeOverAfterReversed) {
@@ -2595,7 +2601,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
                 CoroutineScope(Dispatchers.IO).launch {
                     delay(500) // a2dp takes time, and so does taking control + AirPods pause it for no reason after connecting
-                    if (takingOverFor == "music") {
+                    if (takingOverFor == "music" && fastSwitchEnabled && shellClient.service != null) {
+                        return@launch // nothing was paused
+                    } else if (takingOverFor == "music") {
                         Log.d(TAG, "Resuming music after taking control")
                         MediaController.sendPlay(replayWhenPaused = true)
                     } else if (startHeadTrackingAgain) {
@@ -2663,7 +2671,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             return
         }
 
-        if (takingOverFor == "music") {
+        if (takingOverFor == "music" && fastSwitch) {
+            // Muted below instead. Pausing would look like a failed start: some players need seconds to react to play again.
+            switchStartedAt = SystemClock.elapsedRealtime()
+        } else if (takingOverFor == "music") {
             Log.d(TAG, "Pausing music so that it doesn't play through speakers")
             MediaController.pausedWhileTakingOver = true
             MediaController.sendPause(true)
@@ -2694,7 +2705,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 //                isConnectedLocally = false // Keep as false since we're not actually connecting to L2CAP
             } else {
                 // The shell needs no open socket and is faster when it starts first.
-                val switched = switchAudioWithShell(device, true)
+                val switched = switchAudioWithShell(device, true, muteMusic = fastSwitch && takingOverFor == "music")
                 connectToSocket(bluetoothAdapter, device!!)
                 if (!switched) connectAudio(this, device)
                 CoroutineScope(Dispatchers.IO).launch {
@@ -3060,6 +3071,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private val releaseRunnable = Runnable { releaseForOtherDevices() }
     private var musicWasActive = false
     private var recordingWasActive = false
+    private var switchStartedAt = -SWITCH_SETTLE_MS
     private var bothCharging: Boolean? = null
 
     /** Gives the AirPods free a moment after playback stops, so that another device can pick them up. */
@@ -3101,12 +3113,14 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     /** Returns false when there are no shell rights and the caller has to use its own way. */
-    private fun switchAudioWithShell(device: BluetoothDevice?, connected: Boolean): Boolean {
+    private fun switchAudioWithShell(
+        device: BluetoothDevice?, connected: Boolean, muteMusic: Boolean = false
+    ): Boolean {
         val shell = shellClient.service ?: return false
         val address = device?.address ?: return false
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val done = shell.setAudioConnected(address, connected)
+                val done = shell.setAudioConnected(address, connected, muteMusic)
                 Log.d(TAG, "shell set audio connected=$connected: $done")
             } catch (e: Exception) {
                 Log.e(TAG, "shell could not switch audio", e)
